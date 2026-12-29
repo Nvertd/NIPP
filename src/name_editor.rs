@@ -50,6 +50,14 @@ pub struct About<'a> {
     pub stamp: u64,
 }
 
+impl About<'_> {
+    /// The ending the photo in the example gets, with its dot.
+    pub fn ending(&self) -> String {
+        let of = |photo: &Photo| photo.name[names::stem(&photo.name).len()..].to_owned();
+        self.sample.map(|(_, photo, _)| of(photo)).unwrap_or_default()
+    }
+}
+
 impl NameEditor {
     pub fn new(has_paths: bool, pieces: &[Piece], letters: Letters) -> NameEditor {
         let mut editor = NameEditor { letters, ..NameEditor::default() };
@@ -80,6 +88,7 @@ impl NameEditor {
     pub fn show_field(&mut self, ui: &mut Ui, about: &About, name: &str, hint: &str, is_bad: bool) -> bool {
         let p = palette(ui.ctx());
         self.field.dead = names::dead_tokens(&self.field.pieces(), about.photos);
+        self.field.ending = about.ending();
         let top = ui.cursor().min;
         let width = ui.available_width();
         let mut changed = self.field.show(ui, name, hint);

@@ -131,6 +131,8 @@ pub struct App {
     leaving: Option<Leaving>,
     /// Whether to close once the jobs are done, or stopped.
     pub quit: Quit,
+    /// How much room the buttons on the Photos page take in the top bar.
+    send_width: f32,
     may_close: bool,
 }
 
@@ -176,6 +178,7 @@ impl App {
             stamp: 0,
             leaving: None,
             quit: Quit::No,
+            send_width: 210.0,
             may_close: false,
             settings,
         }
@@ -698,7 +701,7 @@ impl App {
         let bar = egui::Rect::from_min_size(rect.min + vec2(12.0, 8.0), vec2(rect.width() - 24.0, 42.0));
         let at_home = self.page == Page::Home;
 
-        let mut right_edge = bar.right();
+        let (mut right_edge, mut bar_edge) = (bar.right(), 0.0);
         theme::area(ui, bar, theme::row_layout_right(), |ui| {
             if theme::icon_button(ui, Icon::Sun, "Light or dark").clicked() {
                 self.settings.light = !self.settings.light;
@@ -711,12 +714,22 @@ impl App {
                 self.dialog = Some(Dialog::Settings);
             }
             self.jobs_button(ui);
+            right_edge = ui.min_rect().left();
             if self.page == Page::Photos && !self.cull.is_empty() {
                 ui.add_space(18.0);
                 self.send_buttons(ui);
+                self.send_width = right_edge - ui.min_rect().left();
+                right_edge = ui.min_rect().left();
+            } else if self.page != Page::Photos {
+                // the progress stays in the same place on all pages
+                bar_edge -= self.send_width;
             }
-            right_edge = ui.min_rect().left();
+            bar_edge += right_edge;
         });
+        let room = egui::Rect::from_min_max(egui::pos2(bar.left() + 430.0, bar.top()), egui::pos2(bar_edge - 12.0, bar.bottom()));
+        if let Some(edge) = self.show_progress_bar(ui, room) {
+            right_edge = edge;
+        }
         if at_home {
             return;
         }
@@ -969,8 +982,7 @@ impl eframe::App for App {
         let screen = ui.max_rect();
         ui.painter().rect_filled(screen, 0, palette(&ctx).background);
         self.top_bar(ui);
-        let bar = self.show_progress_bar(ui, screen);
-        let below = egui::Rect::from_min_max(screen.min + vec2(12.0, 58.0), screen.max - vec2(12.0, 12.0 + bar));
+        let below = egui::Rect::from_min_max(screen.min + vec2(12.0, 58.0), screen.max - vec2(12.0, 12.0));
         match self.page {
             Page::Home => self.show_home(ui, below, frame),
             Page::Photos => self.show_photos(ui, below),

@@ -867,7 +867,7 @@ impl App {
         let top = ui.cursor().min;
         let width = ui.available_width();
         let back = ui.painter().add(egui::Shape::Noop);
-        let height = NameField::show_fixed(ui, &plan.name, &dead, top + vec2(10.0, 3.0), width - 46.0) + 6.0;
+        let height = NameField::show_fixed(ui, &plan.name, &about.ending(), &dead, top + vec2(10.0, 3.0), width - 46.0) + 6.0;
         let rect = Rect::from_min_size(top, vec2(width, height.max(theme::FIELD)));
         let response = ui.allocate_rect(rect, Sense::click());
         let is_bad = !dead.is_empty() || going.rows.iter().any(|r| r.asks && !r.clash);

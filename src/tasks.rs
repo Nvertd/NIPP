@@ -255,9 +255,13 @@ impl Live {
         self.version += 1;
     }
 
-    /// Notes the speed, a few times a second.
+    /// Notes the speed, several times a second.
     fn measure(&mut self, is_last: bool) {
-        const EVERY: u64 = 400;
+        const EVERY: u64 = 100;
+        /// How long a change takes to show, so that blocks don't make it jump.
+        const SMOOTH: f32 = 450.0;
+        /// This many of the newest stay as they are.
+        const KEPT: usize = 700;
         let (ms, work) = (self.ms(), self.work + self.part_work);
         let (at, before) = self.measured;
         // a moment too short to tell anything, unless there is nothing else
@@ -267,16 +271,20 @@ impl Live {
         }
         self.measured = (ms, work);
         let twice = if self.record.check && self.record.op.is_copying() { 2.0 } else { 1.0 };
-        let speed = work.saturating_sub(before) as f32 / twice / (ms - at) as f32 * 1000.0;
-        self.speed = if self.speed == 0.0 || is_last { speed } else { self.speed * 0.6 + speed * 0.4 };
-        self.record.speeds.push([ms as f32 / 1000.0, speed]);
-        if self.record.speeds.len() > 1200 {
-            // half as many are enough for the drawing
-            let pairs = self.record.speeds.chunks(2).map(|p| match p {
+        let took = (ms - at) as f32;
+        let speed = work.saturating_sub(before) as f32 / twice / took * 1000.0;
+        let share = 1.0 - (-took / SMOOTH).exp();
+        self.speed = if self.speed == 0.0 { speed } else { self.speed + (speed - self.speed) * share };
+        let speeds = &mut self.record.speeds;
+        speeds.push([ms as f32 / 1000.0, self.speed]);
+        if speeds.len() > 3 * KEPT {
+            // of the older ones half as many are enough for the drawing
+            let new = speeds.split_off(speeds.len() - KEPT);
+            let pairs = speeds.chunks(2).map(|p| match p {
                 [a, b] => [b[0], (a[1] + b[1]) / 2.0],
                 _ => p[0],
             });
-            self.record.speeds = pairs.collect();
+            *speeds = pairs.chain(new).collect();
         }
     }
 }

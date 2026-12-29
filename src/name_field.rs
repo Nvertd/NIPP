@@ -20,6 +20,8 @@ const RIGHT: f32 = 36.0;
 const HIGHEST: f32 = 104.0;
 /// Room for the cross on a token.
 const CROSS: f32 = 22.0;
+/// Room between two tokens, where a click puts the caret.
+const GAP: f32 = 7.0;
 
 #[derive(Clone, Debug)]
 enum Item {
@@ -55,6 +57,8 @@ pub struct NameField {
     /// Whether Enter was pressed in the last frame.
     pub is_entered: bool,
     wants_focus: bool,
+    /// The ending of the file, shown after the name. It can't be changed.
+    pub ending: String,
     /// Whether it only shows the name, without anything to click.
     is_fixed: bool,
 }
@@ -137,8 +141,8 @@ impl NameField {
     }
 
     /// Only shows these, in the given width. Returns the height.
-    pub fn show_fixed(ui: &Ui, pieces: &[Piece], dead: &[Token], at: Pos2, width: f32) -> f32 {
-        let mut field = NameField { is_fixed: true, dead: dead.to_vec(), ..NameField::default() };
+    pub fn show_fixed(ui: &Ui, pieces: &[Piece], ending: &str, dead: &[Token], at: Pos2, width: f32) -> f32 {
+        let mut field = NameField { is_fixed: true, dead: dead.to_vec(), ending: ending.to_owned(), ..NameField::default() };
         field.set(pieces);
         let places: Vec<Rect> = field.lay_out(ui, width).iter().map(|r| r.translate(at.to_vec2())).collect();
         field.paint(ui, &places, "Click to choose", Id::NULL);
@@ -236,7 +240,7 @@ impl NameField {
         for item in &self.items {
             let size = match item {
                 Item::Char(c) => ui.ctx().fonts_mut(|f| f.glyph_width(&regular(14.0), *c)),
-                Item::Chip(chip) => theme::layout_text(ui, chip.label(), bold(12.5)).size().x + 8.0 + self.cross() + 2.0,
+                Item::Chip(chip) => theme::layout_text(ui, chip.label(), bold(12.5)).size().x + 8.0 + self.cross() + GAP,
             };
             if at.x + size > width && at.x > 0.0 {
                 at = pos2(0.0, at.y + LINE);
@@ -246,6 +250,16 @@ impl NameField {
         }
         if at.x > width {
             at = pos2(0.0, at.y + LINE);
+        }
+        // the ending never stands alone at the start of a line
+        let ending = theme::layout_text(ui, self.ending.as_str(), regular(14.0)).size().x;
+        if at.x + ending > width && self.items.len() > 1 && at.x > 0.0 {
+            let last = self.items.len() - 1;
+            if places[last].left() > 0.0 {
+                let size = places[last].size();
+                places[last] = Rect::from_min_size(pos2(0.0, at.y + LINE), size);
+                at = pos2(size.x, at.y + LINE);
+            }
         }
         places.push(Rect::from_min_size(at, vec2(0.0, LINE)));
         places
@@ -274,10 +288,18 @@ impl NameField {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let chip_at = |field: &Self, at: Pos2| {
-            let i = places.iter().position(|r| r.shrink2(vec2(1.0, 2.0)).contains(at))?;
+            let i = places.iter().position(|r| r.shrink2(vec2(GAP / 2.0 + 1.5, 2.0)).contains(at))?;
             matches!(field.items.get(i), Some(Item::Chip(_))).then_some(i)
         };
-        let on_cross = |i: usize, at: Pos2| at.x > places[i].right() - CROSS;
+        let on_ending = |at: Pos2| {
+            let end = places[places.len() - 1];
+            !self.ending.is_empty() && !self.items.is_empty() && at.y >= end.top() && at.y < end.bottom() && {
+                let width = theme::layout_text(ui, self.ending.as_str(), regular(14.0)).size().x;
+                (end.left() + 3.0..end.left() + width).contains(&at.x)
+            }
+        };
+        let is_on_ending = response.hover_pos().is_some_and(on_ending);
+        let on_cross = |i: usize, at: Pos2| at.x > places[i].right() - GAP / 2.0 - CROSS;
         let mut changed = false;
 
         let origin = ui.input(|i| i.pointer.press_origin());
@@ -325,9 +347,13 @@ impl NameField {
             let icon = match chip_at(self, at) {
                 Some(i) if on_cross(i, at) => CursorIcon::PointingHand,
                 Some(_) => CursorIcon::Grab,
+                None if is_on_ending => CursorIcon::Default,
                 None => CursorIcon::Text,
             };
             ui.ctx().set_cursor_icon(icon);
+            if is_on_ending {
+                response.clone().on_hover_text_at_pointer("The file type. It stays as it is.");
+            }
             if let Some(Item::Chip(chip)) = chip_at(self, at).map(|i| &self.items[i])
                 && self.dead.contains(&chip.token)
             {
@@ -458,6 +484,11 @@ impl NameField {
         let selected = self.selected();
         if self.items.is_empty() && self.composing.is_empty() {
             paint.text(places[0].left_center(), Align2::LEFT_CENTER, hint, regular(14.0), p.muted);
+        } else if !self.ending.is_empty() {
+            let composed = paint.layout_no_wrap(self.composing.clone(), regular(14.0), p.muted).size().x;
+            let is_at_end = self.caret == self.items.len();
+            let at = places[places.len() - 1].left_center() + vec2(if is_at_end { composed } else { 0.0 }, 0.0);
+            paint.text(at, Align2::LEFT_CENTER, &self.ending, regular(14.0), p.muted);
         }
         for (i, (item, place)) in self.items.iter().zip(places).enumerate() {
             if has_focus && selected.contains(&i) {
@@ -474,7 +505,7 @@ impl NameField {
                     };
                     let is_dragged = self.drag.as_ref().is_some_and(|d| d.from == Some(i));
                     let fade = |c: Color32| if is_dragged { c.gamma_multiply(0.4) } else { c };
-                    let rect = Rect::from_center_size(place.center(), vec2(place.width() - 2.0, CHIP));
+                    let rect = Rect::from_center_size(place.center(), vec2(place.width() - GAP, CHIP));
                     paint.rect_filled(rect, 7, fade(fill));
                     let at = rect.left_center() + vec2(8.0, 0.0);
                     paint.text(at, Align2::LEFT_CENTER, chip.label(), bold(12.5), fade(color));

@@ -1,5 +1,5 @@
 //! What the jobs are doing: a window, small or with all details, and a bar
-//! at the bottom while that is closed.
+//! at the top while that is closed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -259,35 +259,87 @@ fn fitted(ui: &Ui, at: egui::Pos2, text: &str, font: FontId, color: Color32, wid
 }
 
 /// The speed so far as hills behind the header, and how far it is below.
+/// While a job runs, they glide to the left with the time.
 fn paint_speed(ui: &Ui, rect: Rect, sight: &Sight, radius: u8) {
+    /// Seconds that a running job shows at most, and at least.
+    const SHOWN: f32 = 60.0;
+    const LEAST: f32 = 24.0;
+    /// So late that the next measurement is always there already.
+    const LATE: f32 = 0.3;
     let p = palette(ui.ctx());
     let color = if sight.is_held() { p.muted } else { p.pick };
-    let over = sight.is_over();
     let speeds = &sight.record.speeds;
-    let speeds = if over { &speeds[..] } else { &speeds[speeds.len().saturating_sub(150)..] };
-    paint_hills(ui, rect.shrink2(vec2(0.0, 1.0)), speeds, color.gamma_multiply(0.24), if over { 0 } else { 60 });
-    if let Some(live) = sight.live.filter(|_| !over) {
+    let running = sight.live.filter(|_| !sight.is_over());
+    let hills = rect.shrink2(vec2(0.0, 1.0));
+    let fill = color.gamma_multiply(0.24);
+    match running {
+        Some(live) => {
+            let now = (live.ms() as f32 / 1000.0 - LATE).max(0.0);
+            let from = (now - SHOWN).max(0.0);
+            let first = speeds.partition_point(|s| s[0] < from).saturating_sub(1);
+            paint_hills(ui, hills, &speeds[first..], fill, from..now, (now - from).max(LEAST), true);
+        }
+        None => {
+            let end = speeds.last().map_or(0.0, |s| s[0]);
+            let start = speeds.first().map_or(0.0, |s| s[0]);
+            paint_hills(ui, hills, speeds, fill, start..end, end - start, false);
+        }
+    }
+    if let Some(live) = running {
         let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.max);
         let line = line.with_max_x(rect.left() + rect.width() * live.share());
         ui.painter().rect_filled(line, radius.min(2), color);
     }
 }
 
-fn paint_hills(ui: &Ui, rect: Rect, speeds: &[[f32; 2]], color: Color32, at_least: usize) {
-    if speeds.len() < 2 {
+/// Where the hills go over a span of time: time and speed, with both ends cut.
+fn hill_points(speeds: &[[f32; 2]], span: &std::ops::Range<f32>) -> Vec<[f32; 2]> {
+    let mut points: Vec<[f32; 2]> = Vec::with_capacity(speeds.len() + 1);
+    for (i, s) in speeds.iter().enumerate() {
+        let before = i.checked_sub(1).map(|i| speeds[i]);
+        let between = |t: f32| {
+            let Some(b) = before.filter(|b| s[0] > b[0]) else { return s[1] };
+            b[1] + (s[1] - b[1]) * ((t - b[0]) / (s[0] - b[0])).clamp(0.0, 1.0)
+        };
+        if s[0] < span.start {
+            continue;
+        }
+        if before.is_none_or(|b| b[0] < span.start) {
+            points.push([span.start, between(span.start)]);
+        }
+        if s[0] > span.end {
+            points.push([span.end, between(span.end)]);
+            return points;
+        }
+        points.push(*s);
+    }
+    if let Some(last) = speeds.last().filter(|s| s[0] < span.end) {
+        points.push([span.end, last[1]]);
+    }
+    points
+}
+
+fn paint_hills(
+    ui: &Ui,
+    rect: Rect,
+    speeds: &[[f32; 2]],
+    color: Color32,
+    span: std::ops::Range<f32>,
+    width: f32,
+    glides: bool,
+) {
+    let points = hill_points(speeds, &span);
+    if points.len() < 2 || width <= 0.0 {
         return;
     }
-    let near = |i: usize| {
-        let of = |i: usize| speeds[i.min(speeds.len() - 1)][1];
-        (of(i.saturating_sub(1)) + of(i) + of(i + 1)) / 3.0
-    };
-    let values: Vec<f32> = (0..speeds.len()).map(near).collect();
-    let top = values.iter().copied().fold(0.0, f32::max).max(1e-6) * 1.12;
-    let step = rect.width() / (values.len().max(at_least) - 1) as f32;
+    let mut top = points.iter().map(|s| s[1]).fold(0.0, f32::max).max(1e-6) * 1.12;
+    if glides {
+        top = ui.ctx().animate_value_with_time(ui.scope_id().with("highest speed"), top, 0.5).max(1e-6);
+    }
     let mut mesh = Mesh::default();
-    for (i, value) in values.iter().enumerate() {
-        let x = rect.left() + i as f32 * step;
-        mesh.colored_vertex(pos2(x, rect.bottom() - rect.height() * 0.92 * value / top), color);
+    for (i, [time, speed]) in points.iter().enumerate() {
+        let x = rect.left() + rect.width() * ((time - span.start) / width).min(1.0);
+        mesh.colored_vertex(pos2(x, rect.bottom() - rect.height() * (0.92 * speed / top).min(1.0)), color);
         mesh.colored_vertex(pos2(x, rect.bottom()), color);
         if i > 0 {
             let n = i as u32 * 2;
@@ -508,7 +560,8 @@ fn header(ui: &mut Ui, rect: Rect, sight: &Sight, radius: u8) -> Option<Act> {
 }
 
 const HEADER: f32 = 145.0;
-const BAR: f32 = 60.0;
+/// The bar at the top is as wide as the small window, if there is room.
+const WIDE: f32 = 900.0;
 
 impl App {
     /// The button at the top right, with a dot while something runs.
@@ -585,8 +638,9 @@ impl App {
 
     // ---- the bar
 
-    /// Shows the bar at the bottom if something runs. Returns its height.
-    pub fn show_progress_bar(&mut self, ui: &mut Ui, screen: Rect) -> f32 {
+    /// The bar that shows what runs, or what ended just now, if the window is
+    /// closed. It goes to the right end of `room`. Returns where it starts.
+    pub fn show_progress_bar(&mut self, ui: &mut Ui, room: Rect) -> Option<f32> {
         const STAYS: Duration = Duration::from_secs(6);
         let running = self.jobs.tasks.running();
         if let (None, Some((job, since))) = (&running, &self.jobs.window.last) {
@@ -598,15 +652,15 @@ impl App {
             }
         }
         let is_over = running.is_none();
-        let Some(job) = running.or(self.jobs.window.last.as_ref().map(|(job, _)| job.clone())) else { return 0.0 };
+        let job = running.or(self.jobs.window.last.as_ref().map(|(job, _)| job.clone()))?;
+        
         if self.jobs.window.is_open {
-            return 0.0;
+            return None;
         }
         let p = palette(ui.ctx());
-        let rect = Rect::from_min_max(
-            pos2(screen.left() + 12.0, screen.bottom() - 12.0 - BAR),
-            screen.max - vec2(12.0, 12.0),
-        );
+        let rect = room.with_min_x(room.right() - room.width().min(WIDE));
+        // what there is no room for is left out
+        let (has_steer, has_words, has_paths) = (rect.width() >= 230.0, rect.width() >= 400.0, rect.width() >= 760.0);
         let live = job.live();
         let sight = Sight {
             record: &live.record,
@@ -618,62 +672,71 @@ impl App {
             cards: self.cards_of(&job),
         };
         let r = sight.record;
-        let whole = ui.interact(rect, Id::unique("progress bar"), Sense::click());
+        let mut whole = ui.interact(rect, Id::unique("progress bar"), Sense::click());
         whole.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show progress"));
-        ui.painter().rect_filled(rect, 14, p.surface);
-        paint_speed(ui, rect, &sight, 14);
+        ui.painter().rect_filled(rect, 10, p.surface);
+        paint_speed(ui, rect, &sight, 10);
         let mid = rect.center().y;
-        let (upper, lower) = (mid - 11.0, mid + 11.0);
+        let (upper, lower) = (mid - 9.0, mid + 8.5);
         let mut act = None;
-        let mut x = rect.left() + 12.0;
-        if !is_over {
+        let mut x = rect.left() + 6.0;
+        if !is_over && has_steer {
             act = steer(ui, pos2(x, mid), &sight);
-            x += 94.0;
+            x += 88.0;
         }
-        let icon = Rect::from_center_size(pos2(x + 14.0, mid), Vec2::splat(28.0));
+        let icon = Rect::from_center_size(pos2(x + 12.0, mid), Vec2::splat(22.0));
         icon_of(r.op).paint(ui.painter(), icon, p.text);
-        x += 42.0;
+        x += 34.0;
 
-        let mut right = rect.right() - 44.0;
+        let mut right = rect.right() - 36.0;
         let (icon, tip) = if is_over { (Icon::Cross, "Close") } else { (Icon::Expand, "Show progress") };
-        theme::area(ui, Rect::from_center_size(pos2(right + 17.0, mid), Vec2::splat(34.0)), theme::row_layout(), |ui| {
-            if theme::icon_button_with(ui, icon, tip, 34.0, false, false).clicked() {
+        theme::area(ui, Rect::from_center_size(pos2(right + 15.0, mid), Vec2::splat(30.0)), theme::row_layout(), |ui| {
+            if theme::icon_button_with(ui, icon, tip, 30.0, false, false).clicked() {
                 act = is_over.then_some(Act::Close);
                 if !is_over {
                     self.jobs.window.open(true);
                 }
             }
         });
-        paint_ring(ui, pos2(right - 22.0, mid), &sight);
-        right -= 54.0;
+        paint_ring(ui, pos2(right - 19.0, mid), &sight);
+        right -= 46.0;
         let [time, speed, bytes] = numbers(&sight);
-        paint_counts(ui, pos2(right, upper), &sight, 13.0);
-        let wide = text_at(ui, pos2(right, lower), Align2::RIGHT_CENTER, &bytes, regular(13.0), p.muted);
-        right -= wide.max(92.0) + 16.0;
-        let first = text_at(ui, pos2(right, upper), Align2::RIGHT_CENTER, &time, heavy(13.5), p.text);
-        let second = text_at(ui, pos2(right, lower), Align2::RIGHT_CENTER, &speed, regular(13.0), p.muted);
-        right -= first.max(second).max(78.0) + 16.0;
-
-        let mut left = x;
-        if rect.width() > 976.0 {
-            let width = (right - left - 14.0) * 0.55;
-            let now = sight.at().and_then(|l| l.files.first());
-            paint_path(ui, pos2(left, upper), &r.from, now.and_then(|f| f.from.parent()), 13.5, width);
-            if r.op.is_copying() {
-                paint_path(ui, pos2(left, lower), &r.to, now.and_then(|f| f.to.parent()), 13.5, width);
-            } else {
-                fitted(ui, pos2(left, lower), target_words(r), regular(13.0), p.muted, width);
+        if has_words {
+            if has_paths {
+                paint_counts(ui, pos2(right, upper), &sight, 12.5);
+                let wide = text_at(ui, pos2(right, lower), Align2::RIGHT_CENTER, &bytes, regular(12.5), p.muted);
+                right -= wide.max(92.0) + 14.0;
             }
-            left += width + 14.0;
+            let first = text_at(ui, pos2(right, upper), Align2::RIGHT_CENTER, &time, heavy(13.0), p.text);
+            let second = text_at(ui, pos2(right, lower), Align2::RIGHT_CENTER, &speed, regular(12.5), p.muted);
+            right -= first.max(second).max(78.0) + 14.0;
+            let mut left = x;
+            if has_paths {
+                let width = (right - left - 14.0) * 0.55;
+                let now = sight.at().and_then(|l| l.files.first());
+                paint_path(ui, pos2(left, upper), &r.from, now.and_then(|f| f.from.parent()), 13.0, width);
+                if r.op.is_copying() {
+                    paint_path(ui, pos2(left, lower), &r.to, now.and_then(|f| f.to.parent()), 13.0, width);
+                } else {
+                    fitted(ui, pos2(left, lower), target_words(r), regular(12.5), p.muted, width);
+                }
+                left += width + 14.0;
+            }
+            let mut at = left;
+            if !is_over && sight.jobs > 1 {
+                Icon::Queue.paint(ui.painter(), Rect::from_center_size(pos2(at + 7.0, upper), Vec2::splat(14.0)), p.muted);
+                at += 18.0;
+                at += text_at(ui, pos2(at, upper), Align2::LEFT_CENTER, &sight.jobs.to_string(), bold(13.0), p.text) + 9.0;
+            }
+            fitted(ui, pos2(at, upper), &sight.what(), regular(13.0), p.text, right - at);
+            act = paint_signs(ui, pos2(left, lower), &sight, 12.0, right).or(act);
+        } else if right - x > 40.0 {
+            let share = format!("{:.0} %", live.share() * 100.0);
+            text_at(ui, pos2(right, mid), Align2::RIGHT_CENTER, &share, heavy(13.0), p.text);
         }
-        let mut at = left;
-        if !is_over && sight.jobs > 1 {
-            Icon::Queue.paint(ui.painter(), Rect::from_center_size(pos2(at + 7.0, upper), Vec2::splat(14.0)), p.muted);
-            at += 18.0;
-            at += text_at(ui, pos2(at, upper), Align2::LEFT_CENTER, &sight.jobs.to_string(), bold(13.0), p.text) + 9.0;
+        if !has_paths {
+            whole = whole.on_hover_text(format!("{}\n{}\n{speed}", sight.what(), time));
         }
-        fitted(ui, pos2(at, upper), &sight.what(), regular(13.5), p.text, right - at);
-        act = paint_signs(ui, pos2(left, lower), &sight, 12.5, right).or(act);
         drop(live);
         if let Some(act) = act {
             self.do_act(act, Some(job), None);
@@ -681,7 +744,7 @@ impl App {
             self.jobs.window.open(self.jobs.window.is_small);
             self.jobs.window.view = Some(View::Job(job.number));
         }
-        BAR + 10.0
+        Some(rect.left())
     }
 
     // ---- the window
@@ -690,7 +753,8 @@ impl App {
         self.jobs.history.update();
         let running = self.jobs.tasks.running();
         if let Some(job) = &running {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            // often enough for the speed to glide
+            ctx.request_repaint_after(Duration::from_millis(if job.is_paused() { 150 } else { 25 }));
             let window = &mut self.jobs.window;
             if window.shows.contains(&job.number) {
                 window.shows.retain(|n| *n != job.number);
@@ -781,7 +845,7 @@ impl App {
         let mut act = None;
         theme::area(ui, rect, theme::row_layout_right(), |ui| {
             let (icon, tip) = match running {
-                Some(_) => (Icon::Shrink, "Shrink to the bar at the bottom (Esc)"),
+                Some(_) => (Icon::Shrink, "Shrink to the bar at the top (Esc)"),
                 None => (Icon::Cross, "Close (Esc)"),
             };
             if theme::icon_button_with(ui, icon, tip, 25.0, false, false).clicked() {
@@ -1071,12 +1135,13 @@ impl Progress {
                 let new = crate::files::file_name(&file.to);
                 let right = cell[2] - 74.0;
                 let mut x = row.left() + 42.0;
+                let named = theme::layout_text(ui, name.as_str(), bold(13.0)).size().x;
                 let start = theme::fit_text(
                     ui.painter(),
                     &format!("{folder}{divider}"),
                     regular(13.0),
                     p.muted,
-                    (right - x) * 0.6,
+                    ((right - x) * 0.6).min(right - x - named).max(0.0),
                 );
                 let width = start.size().x;
                 ui.painter().galley(pos2(x, mid - start.size().y / 2.0), start, p.muted);
@@ -1322,4 +1387,20 @@ fn log_page(ui: &mut Ui, rect: Rect, sight: &Sight) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hills_are_cut_at_both_ends_of_the_time_shown() {
+        let speeds = [[1.0, 10.0], [2.0, 20.0], [3.0, 40.0]];
+        assert_eq!(hill_points(&speeds, &(1.5..2.5)), [[1.5, 15.0], [2.0, 20.0], [2.5, 30.0]]);
+        // before the first and after the last the speed stays the same
+        assert_eq!(hill_points(&speeds, &(0.0..4.0)), [[0.0, 10.0], [1.0, 10.0], [2.0, 20.0], [3.0, 40.0], [4.0, 40.0]]);
+        assert!(hill_points(&[], &(0.0..4.0)).is_empty());
+        // all is over before the part that is shown
+        assert_eq!(hill_points(&speeds, &(5.0..6.0)).len(), 1);
+    }
 }

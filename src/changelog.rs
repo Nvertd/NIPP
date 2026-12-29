@@ -4,7 +4,7 @@
 
 pub const VERSION: &str = "1.0.0";
 /// Empty for a release.
-pub const STAGE: &str = "Alpha 20";
+pub const STAGE: &str = "Alpha 20.1";
 
 pub struct Entry {
     pub date: &'static str,
@@ -21,6 +21,15 @@ const fn alpha(stage: &'static str, text: &'static str) -> Entry {
 
 /// Newest first. Versions before Alpha 15 were a clickable mockup.
 pub const ENTRIES: &[Entry] = &[
+    Entry {
+        date: "Dec 30, 2026",
+        version: "1.0.0",
+        stage: "Alpha 20.1",
+        kind: "Feature",
+        text: "The small bar for running jobs is at the top now, in the same place on every page. The speed graph moves \
+               smoothly. Path and name shows the file ending in gray, where it can't be changed by accident, and there \
+               is more room between tokens to put the cursor",
+    },
     Entry {
         date: "Dec 29, 2026",
         version: "1.0.0",
