@@ -1,0 +1,11 @@
+[package]
+name = "windows-link"
+version = "0.2.1"
+edition = "2021"
+publish = false
+
+[target.'cfg(all(target_arch = "x86_64", target_env = "gnu"))'.dependencies]
+windows_x86_64_gnu = "0.53"
+
+[target.'cfg(all(target_arch = "x86_64", target_env = "msvc"))'.dependencies]
+windows_x86_64_msvc = "0.53"

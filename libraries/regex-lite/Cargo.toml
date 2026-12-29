@@ -1,0 +1,20 @@
+# regex-lite 0.1.8 as published on crates.io, without its tests. It is here so
+# that NIPP can be built offline without adding to "NIPP build tools".
+[package]
+name = "regex-lite"
+version = "0.1.8"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+default = ["std", "string"]
+std = []
+string = []
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[lints.rust]
+deprecated = "allow"
