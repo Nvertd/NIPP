@@ -7,7 +7,14 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-15
+    # one on Apple silicon, one on Intel; both make the same app for both kinds
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: macos-15, kind: Apple silicon }
+          - { machine: macos-15-intel, kind: Intel }
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -16,13 +23,13 @@ jobs:
         run: mac/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: NIPP for Mac
-          path: target/mac/NIPP for Mac.zip
+          name: NIPP-Mac (made on ${{ matrix.kind }})
+          path: target/mac/NIPP-Mac.zip
       - name: Test
         run: mac/test.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test pictures
+          name: test pictures (${{ matrix.kind }})
           path: target/mac-test
           if-no-files-found: ignore

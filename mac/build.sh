@@ -47,7 +47,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licenses"
 lipo -create target/aarch64-apple-darwin/release/nipp target/x86_64-apple-darwin/release/nipp -output "$app/Contents/MacOS/NIPP"
 cp mac/Info.plist "$app/Contents/"
-cp $native/licenses/* assets/RedHatDisplay-LICENSE.txt "$app/Contents/Resources/Licenses/"
+cp LICENSE $native/licenses/* assets/RedHatDisplay-LICENSE.txt "$app/Contents/Resources/Licenses/"
 icons=$parts/NIPP.iconset
 mkdir -p "$icons"
 for size in 16 32 128 256 512; do
@@ -59,5 +59,5 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/NIPP.icns"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 lipo -info "$app/Contents/MacOS/NIPP"
-ditto -c -k --keepParent "$app" "target/mac/NIPP for Mac.zip"
+ditto -c -k --keepParent "$app" "target/mac/NIPP-Mac.zip"
 ls -la target/mac
