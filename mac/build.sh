@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes NIPP.app for Apple silicon and Intel, in target/mac. Needs Xcode's
+# Makes NIPP.app for Macs with Apple silicon, in target/mac. Needs Xcode's
 # command line tools and Rust. Fetches LibRaw and libwebp the first time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -29,23 +29,19 @@ if [ ! -f $native/macos/libnipp_native.a ]; then
   mkdir -p "$parts/raw" "$parts/webp"
   tar xzf "$parts/$raw" -C "$parts/raw" --strip-components 1
   tar xzf "$parts/webp.crate" -C "$parts/webp" --strip-components 1
-  for arch in arm64 x86_64; do
-    rm -rf "${parts:?}/work-$arch"
-    bash $native/build.sh macos-$arch "$parts/raw" "$parts/webp/vendor" "$parts/work-$arch"
-  done
+  rm -rf "${parts:?}/work"
+  bash $native/build.sh macos-arm64 "$parts/raw" "$parts/webp/vendor" "$parts/work"
   mkdir -p $native/macos
-  lipo -create $native/macos-arm64/libnipp_native.a $native/macos-x86_64/libnipp_native.a -output $native/macos/libnipp_native.a
+  cp $native/macos-arm64/libnipp_native.a $native/macos/
 fi
 
-for arch in aarch64 x86_64; do
-  rustup target add $arch-apple-darwin
-  cargo build --release --locked --target $arch-apple-darwin
-done
+rustup target add aarch64-apple-darwin
+cargo build --release --locked --target aarch64-apple-darwin
 
 app=target/mac/NIPP.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licenses"
-lipo -create target/aarch64-apple-darwin/release/nipp target/x86_64-apple-darwin/release/nipp -output "$app/Contents/MacOS/NIPP"
+cp target/aarch64-apple-darwin/release/nipp "$app/Contents/MacOS/NIPP"
 cp mac/Info.plist "$app/Contents/"
 cp LICENSE $native/licenses/* assets/RedHatDisplay-LICENSE.txt "$app/Contents/Resources/Licenses/"
 icons=$parts/NIPP.iconset

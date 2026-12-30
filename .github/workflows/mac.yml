@@ -7,13 +7,12 @@ permissions:
   contents: read
 jobs:
   mac:
-    # one on Apple silicon, one on Intel; both make the same app for both kinds
+    # GitHub is often short of Apple silicon machines, so each of these makes
+    # the same app. The Intel one can make it, but not run it.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { machine: macos-15, kind: Apple silicon }
-          - { machine: macos-15-intel, kind: Intel }
+        machine: [macos-15, macos-26, macos-15-intel]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 45
     steps:
@@ -23,13 +22,14 @@ jobs:
         run: mac/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: NIPP-Mac (made on ${{ matrix.kind }})
+          name: NIPP-Mac (made on ${{ matrix.machine }})
           path: target/mac/NIPP-Mac.zip
       - name: Test
+        if: matrix.machine != 'macos-15-intel'
         run: mac/test.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test pictures (${{ matrix.kind }})
-          path: target/mac-test
+          name: test pictures (${{ matrix.machine }})
+          path: target/mac-test/*.png
           if-no-files-found: ignore
