@@ -3,6 +3,7 @@ name = "nipp"
 version = "1.0.0-beta.1"
 edition = "2024"
 description = "Nvertd Image Pre-Processing: image tools for before Lightroom or Capture One"
+license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]

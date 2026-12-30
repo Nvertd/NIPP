@@ -28,6 +28,12 @@ cargo build --release
 
 Windows builds use the `x86_64-pc-windows-gnu` target. LibRaw and libwebp are included ready-made for 64-bit Windows (GNU) and Linux in `libraries/native`; `build.sh` there makes them again from their sources.
 
+## License
+
+Copyright (C) 2026 Nvertd. NIPP is open source under the [GNU Affero General Public License 3.0](LICENSE): anyone may use, change and share it, as long as shared versions come with their source under the same license.
+
 ## Parts made by others
+
+These keep their own licenses.
 
 The font is Red Hat Display (SIL Open Font License, see `assets/RedHatDisplay-LICENSE.txt`). `libraries/regex-lite` is a copy of the regex-lite crate (MIT or Apache 2.0), and `libraries/jpeg-encoder` is a changed copy of the jpeg-encoder crate (licenses beside it). [LibRaw](https://www.libraw.org) opens the RAW photos and [libwebp](https://chromium.googlesource.com/webm/libwebp) opens and writes WebP; their licenses are in `libraries/native/licenses`.
