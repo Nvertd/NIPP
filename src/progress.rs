@@ -218,7 +218,10 @@ fn icon_of(op: Op) -> Icon {
 
 /// Where the photos go, in words.
 fn target_words(record: &Record) -> &'static str {
+    const TRASH: bool = !cfg!(windows);
     match record.op {
+        Op::Delete if TRASH && record.for_good => "For good, not to the Trash",
+        Op::Delete if TRASH => "To the Trash",
         Op::Delete if record.for_good => "For good, not to the Recycle Bin",
         Op::Delete => "To the Recycle Bin",
         Op::Undo => "Get their old names back",
@@ -1020,7 +1023,7 @@ fn job_card(
     let end = match r.op {
         Op::Copy | Op::Move | Op::Export | Op::Convert => r.to.first().map(|t| t.display().to_string()).unwrap_or_default(),
         Op::Delete if r.for_good => "For good".to_owned(),
-        Op::Delete => "Recycle Bin".to_owned(),
+        Op::Delete => crate::system::BIN.to_owned(),
         _ => "New names".to_owned(),
     };
     let from = r.from.first().map(|f| f.display().to_string()).unwrap_or_default();

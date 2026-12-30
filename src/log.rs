@@ -24,10 +24,13 @@ pub fn data_folder() -> &'static Path {
     FOLDER.get_or_init(|| {
         let exe = std::env::current_exe().unwrap_or_default();
         let this_pc = exe.ancestors().skip(1).map(|dir| dir.join(THIS_PC)).find(|dir| dir.is_dir());
-        let beside = this_pc.as_deref().or(exe.parent()).map(|dir| dir.join("NIPP data"));
+        // nothing may be written into a Mac app
+        let is_app = exe.ancestors().any(|dir| dir.extension().is_some_and(|e| e == "app"));
+        let usual = if cfg!(target_os = "macos") { "Library/Application Support" } else { ".config" };
+        let beside = this_pc.as_deref().or(exe.parent()).map(|dir| dir.join("NIPP data")).filter(|_| !is_app);
         let app_data = std::env::var_os("APPDATA")
             .map(PathBuf::from)
-            .or_else(|| std::env::home_dir().map(|h| h.join(".config")))
+            .or_else(|| std::env::home_dir().map(|h| h.join(usual)))
             .map(|dir| dir.join("NIPP"));
         let usable = |dir: &PathBuf| {
             let probe = dir.join("can-write.tmp");

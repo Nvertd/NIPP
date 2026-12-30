@@ -269,7 +269,12 @@ impl Combo {
             Key::Quote => "'",
             key => key.symbol_or_name(),
         };
-        self.with_held(key)
+        let label = self.with_held(key);
+        // settings files say Ctrl and Alt everywhere
+        if cfg!(target_os = "macos") && !cfg!(test) {
+            return label.replace("Ctrl+", "Cmd+").replace("Alt+", "Option+").replace(" Alt", " Option");
+        }
+        label
     }
 
     /// Whether `text`, in lower case, is this key or a part of it: "ctrl+a",

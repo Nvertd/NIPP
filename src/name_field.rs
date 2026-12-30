@@ -8,6 +8,7 @@ use egui::{
     Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
+use crate::system;
 use crate::icons::Icon;
 use crate::names::{self, Chip, Piece, Token};
 use crate::theme::{self, bold, palette, regular};
@@ -495,7 +496,7 @@ impl NameField {
                 paint.rect_filled(*place, 0, p.accent.gamma_multiply(0.35));
             }
             match item {
-                Item::Char(c) => _ = paint.text(place.left_center(), Align2::LEFT_CENTER, c, regular(14.0), p.text),
+                Item::Char(c) => _ = paint.text(place.left_center(), Align2::LEFT_CENTER, system::shown(&c.to_string()), regular(14.0), p.text),
                 Item::Chip(chip) => {
                     let is_open = self.open == Some(chip.id);
                     let (fill, color) = match () {

@@ -320,8 +320,14 @@ fn set_created(file: &File, created: SystemTime) -> io::Result<()> {
     file.set_times(fs::FileTimes::new().set_created(created))
 }
 
+#[cfg(target_os = "macos")]
+fn set_created(file: &File, created: SystemTime) -> io::Result<()> {
+    use std::os::macos::fs::FileTimesExt;
+    file.set_times(fs::FileTimes::new().set_created(created))
+}
+
 /// Elsewhere programs can't set it.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn set_created(_: &File, _: SystemTime) -> io::Result<()> {
     Ok(())
 }

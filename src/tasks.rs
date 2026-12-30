@@ -681,7 +681,8 @@ fn run(shared: &Shared, job: &Job) {
         let mut live = job.live();
         live.is_running = true;
         live.record.began = system::now();
-        let what = if job.op == Op::Delete && !job.for_good { "Moving to the Recycle Bin" } else { job.op.doing() };
+        const MOVING: &str = if cfg!(windows) { "Moving to the Recycle Bin" } else { "Moving to the Trash" };
+        let what = if job.op == Op::Delete && !job.for_good { MOVING } else { job.op.doing() };
         live.record.step(what);
         let show = |all: &[PathBuf]| all.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ");
         let (from, to) = (show(&live.record.from), show(&live.record.to));

@@ -3,6 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
+/// Where deleted files go, as people know it.
+pub const BIN: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
+
+/// A path or name as it is shown. Names keep `\` between folders everywhere,
+/// but only Windows writes it like that.
+pub fn shown(text: &str) -> String {
+    if cfg!(windows) || cfg!(test) { text.to_owned() } else { text.replace('\\', "/") }
+}
+
 /// A drive as the computer tells about it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Volume {
@@ -219,7 +228,282 @@ mod inner {
     }
 }
 
-#[cfg(not(windows))]
+/// The seconds since 1970, moved to the time zone of the computer.
+#[cfg(unix)]
+fn wall_clock() -> i64 {
+    /// `struct tm`, the same on Linux and macOS.
+    #[repr(C)]
+    struct Parts {
+        numbers: [i32; 9],
+        from_utc: i64,
+        zone: *const u8,
+    }
+    unsafe extern "C" {
+        fn localtime_r(time: *const i64, parts: *mut Parts) -> *mut Parts;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.map_or(0, |t| t.as_secs() as i64);
+    let mut parts = Parts { numbers: [0; 9], from_utc: 0, zone: std::ptr::null() };
+    // SAFETY: both live through the call, and the layout is the system's
+    let done = unsafe { localtime_r(&now, &mut parts) };
+    if done.is_null() { now } else { now + parts.from_utc }
+}
+
+#[cfg(target_os = "macos")]
+mod inner {
+    use super::*;
+    use std::collections::HashMap;
+    use std::ffi::{CString, c_char, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock};
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Space {
+        block: u64,
+        unit: u64,
+        all: u32,
+        free: u32,
+        available: u32,
+        rest: [u32; 3],
+        more: [u64; 8],
+    }
+
+    unsafe extern "C" {
+        fn statvfs(path: *const c_char, space: *mut Space) -> i32;
+        fn sysctlbyname(name: *const c_char, old: *mut c_void, size: *mut usize, new: *mut c_void, len: usize) -> i32;
+        fn mach_host_self() -> u32;
+        fn host_statistics(host: u32, what: i32, out: *mut u32, count: *mut u32) -> i32;
+        fn host_statistics64(host: u32, what: i32, out: *mut u32, count: *mut u32) -> i32;
+        fn getpagesize() -> i32;
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+        fn object_getClass(object: *mut c_void) -> *mut c_void;
+        fn class_addMethod(class: *mut c_void, name: *mut c_void, body: *const c_void, types: *const c_char) -> i8;
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    #[link(name = "Foundation", kind = "framework")]
+    unsafe extern "C" {}
+
+    fn text(path: &Path) -> Option<CString> {
+        CString::new(path.as_os_str().as_bytes()).ok()
+    }
+
+    /// `/Volumes/SONY A`, or `/` for the drive of the Mac itself.
+    pub fn root(path: &Path) -> PathBuf {
+        if path.starts_with("/Volumes") && path.components().count() > 2 {
+            let root: PathBuf = path.components().take(3).collect();
+            // the Mac's own drive is there too, as a link
+            if !root.is_symlink() {
+                return root;
+            }
+        }
+        PathBuf::from("/")
+    }
+
+    /// Has the system's own `caffeinate` keep the Mac awake. It ends with
+    /// NIPP, whatever happens.
+    pub fn keep_awake(on: bool) {
+        static HELPER: Mutex<Option<Child>> = Mutex::new(None);
+        let mut helper = HELPER.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut old) = helper.take() {
+            _ = old.kill();
+            _ = old.wait();
+        }
+        if on {
+            let own = std::process::id().to_string();
+            match Command::new("/usr/bin/caffeinate").args(["-i", "-w", &own]).spawn() {
+                Ok(child) => *helper = Some(child),
+                Err(e) => crate::log::write(&format!("ERROR keeping the Mac awake: {e}")),
+            }
+        }
+    }
+
+    pub fn has_bin(path: &Path) -> bool {
+        root(path) == Path::new("/")
+    }
+
+    pub fn recycle(files: &[PathBuf]) -> Result<(), String> {
+        files.iter().try_for_each(|file| to_trash(file))
+    }
+
+    /// As the Finder does it, so that "Put Back" knows the old place.
+    fn to_trash(file: &Path) -> Result<(), String> {
+        type Object = *mut c_void;
+        let path = text(file).ok_or("its name can't be read")?;
+        // SAFETY: each message is sent with the types that its method has, and
+        // all objects live until the pool is emptied at the end
+        unsafe {
+            let class = |name: &std::ffi::CStr| objc_getClass(name.as_ptr());
+            let name = |name: &std::ffi::CStr| sel_registerName(name.as_ptr());
+            let send = objc_msgSend as unsafe extern "C" fn();
+            let plain: unsafe extern "C" fn(Object, Object) -> Object = std::mem::transmute(send);
+            let with_text: unsafe extern "C" fn(Object, Object, *const c_char) -> Object = std::mem::transmute(send);
+            let with_object: unsafe extern "C" fn(Object, Object, Object) -> Object = std::mem::transmute(send);
+            let trash: unsafe extern "C" fn(Object, Object, Object, *mut Object, *mut Object) -> i8 =
+                std::mem::transmute(send);
+
+            let pool = objc_autoreleasePoolPush();
+            let path = with_text(class(c"NSString"), name(c"stringWithUTF8String:"), path.as_ptr());
+            let result = if path.is_null() {
+                Err("its name can't be read".to_owned())
+            } else {
+                let url = with_object(class(c"NSURL"), name(c"fileURLWithPath:"), path);
+                let manager = plain(class(c"NSFileManager"), name(c"defaultManager"));
+                let mut error: Object = std::ptr::null_mut();
+                let what = name(c"trashItemAtURL:resultingItemURL:error:");
+                if trash(manager, what, url, std::ptr::null_mut(), &mut error) != 0 {
+                    Ok(())
+                } else {
+                    let why = plain(error, name(c"localizedDescription"));
+                    let why = plain(why, name(c"UTF8String")) as *const c_char;
+                    let why = (!why.is_null()).then(|| std::ffi::CStr::from_ptr(why).to_string_lossy().into_owned());
+                    Err(why.unwrap_or("macOS could not move it to the Trash".to_owned()))
+                }
+            };
+            objc_autoreleasePoolPop(pool);
+            result
+        }
+    }
+
+    static QUIT: AtomicBool = AtomicBool::new(false);
+    static WINDOW: OnceLock<egui::Context> = OnceLock::new();
+
+    /// Answers "Quit" in the menu and the Dock: not now. NIPP closes its
+    /// window instead, which asks when there is still something to do.
+    unsafe extern "C" fn not_yet(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> usize {
+        QUIT.store(true, Ordering::Relaxed);
+        if let Some(ctx) = WINDOW.get() {
+            ctx.request_repaint();
+        }
+        0
+    }
+
+    /// Has "Quit" ask NIPP first. The app has to be running.
+    pub fn catch_quit(ctx: &egui::Context) {
+        type Object = *mut c_void;
+        _ = WINDOW.set(ctx.clone());
+        // SAFETY: as in `to_trash`, and the new method has the types it says
+        let done = unsafe {
+            let plain: unsafe extern "C" fn(Object, Object) -> Object =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let app = plain(objc_getClass(c"NSApplication".as_ptr()), sel_registerName(c"sharedApplication".as_ptr()));
+            let helper = plain(app, sel_registerName(c"delegate".as_ptr()));
+            !helper.is_null() && {
+                let name = sel_registerName(c"applicationShouldTerminate:".as_ptr());
+                class_addMethod(object_getClass(helper), name, not_yet as *const c_void, c"Q@:@".as_ptr()) != 0
+            }
+        };
+        if !done {
+            crate::log::write("ERROR Quit in the menu can't ask first");
+        }
+    }
+
+    pub fn quit_asked() -> bool {
+        QUIT.swap(false, Ordering::Relaxed)
+    }
+
+    /// What `diskutil` says about a drive: its number, and whether its card
+    /// or stick can be taken out.
+    fn about(root: &Path) -> Option<(u32, bool)> {
+        let out = Command::new("/usr/sbin/diskutil").args(["info", "-plist"]).arg(root).stdin(Stdio::null()).output();
+        let out = String::from_utf8(out.ok()?.stdout).ok()?;
+        let after = |key: &str| Some(out.split_once(&format!("<key>{key}</key>"))?.1.trim_start());
+        let is_on = |key: &str| after(key).is_some_and(|v| v.starts_with("<true/>"));
+        after("VolumeName")?;
+        let id = after("VolumeUUID").and_then(|v| v.strip_prefix("<string>")?.split_once('<')).map_or("", |(id, _)| id);
+        // the usual short sum of a text (FNV)
+        let serial = id.bytes().fold(0x811c_9dc5u32, |sum, b| (sum ^ b as u32).wrapping_mul(0x0100_0193));
+        let is_removable = is_on("RemovableMedia") || is_on("RemovableMediaOrExternalDevice") && !is_on("Internal") && is_small(root);
+        Some((if id.is_empty() { 0 } else { serial }, is_removable))
+    }
+
+    /// Some sticks and readers don't say that they can be taken out. Large
+    /// external drives are no cards, and take long to look through.
+    fn is_small(root: &Path) -> bool {
+        const LARGE: u64 = 600_000_000_000;
+        space(root).is_some_and(|s| s.all as u64 * s.unit < LARGE)
+    }
+
+    pub fn volumes() -> Vec<Volume> {
+        /// Asked once for each drive that is plugged in.
+        static KNOWN: Mutex<Option<HashMap<(PathBuf, u64, i64), Option<(u32, bool)>>>> = Mutex::new(None);
+        let entries = std::fs::read_dir("/Volumes").into_iter().flatten().flatten().map(|e| e.path());
+        let mut roots: Vec<PathBuf> = entries.filter(|p| !p.is_symlink() && p.is_dir()).collect();
+        roots.sort();
+        let own = std::fs::metadata("/").map_or(0, |m| m.dev());
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let known = known.get_or_insert_default();
+        let mut found = Vec::new();
+        let mut now = Vec::new();
+        for root in roots {
+            let Ok(meta) = std::fs::metadata(&root) else { continue };
+            // an empty folder that a drive left behind
+            if meta.dev() == own {
+                continue;
+            }
+            let key = (root.clone(), meta.dev(), meta.ctime());
+            let name = crate::places::folder_name(&root);
+            if let Some((serial, is_removable)) = *known.entry(key.clone()).or_insert_with(|| about(&root)) {
+                found.push(Volume { root, name, serial, is_removable });
+            }
+            now.push(key);
+        }
+        known.retain(|key, _| now.contains(key));
+        found
+    }
+
+    fn space(path: &Path) -> Option<Space> {
+        let path = text(path)?;
+        let mut space = Space::default();
+        // SAFETY: the text ends with a 0, and there is more room than needed
+        let done = unsafe { statvfs(path.as_ptr(), &mut space) };
+        (done == 0).then_some(space)
+    }
+
+    pub fn free_space(root: &Path) -> Option<u64> {
+        space(root).map(|s| s.available as u64 * s.unit)
+    }
+
+    pub fn memory() -> Option<(u64, u64)> {
+        const MEMORY: i32 = 4;
+        let (mut all, mut size) = (0u64, 8);
+        // free, active, inactive, wired, then 9 numbers of 64 bits, then what can be purged
+        let (mut now, mut count) = ([0u32; 64], 38);
+        // SAFETY: the sizes are right, and there is more room than needed
+        let (done, page) = unsafe {
+            let all = (&raw mut all).cast();
+            let first = sysctlbyname(c"hw.memsize".as_ptr(), all, &mut size, std::ptr::null_mut(), 0);
+            (first | host_statistics64(mach_host_self(), MEMORY, now.as_mut_ptr(), &mut count), getpagesize() as u64)
+        };
+        let free = (now[0] as u64 + now[2] as u64 + now[22] as u64) * page;
+        (done == 0).then_some((free.min(all), all))
+    }
+
+    pub fn processor_times() -> Option<(u64, u64)> {
+        const PROCESSOR: i32 = 3;
+        let (mut ticks, mut count) = ([0u32; 4], 4); // user, system, idle, nice
+        // SAFETY: the count says how much room there is
+        let done = unsafe { host_statistics(mach_host_self(), PROCESSOR, ticks.as_mut_ptr(), &mut count) };
+        (done == 0).then_some((ticks[2] as u64, ticks.iter().map(|t| *t as u64).sum()))
+    }
+
+    pub fn now() -> i64 {
+        super::wall_clock()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod inner {
     use super::*;
     use std::fs;
@@ -291,8 +575,7 @@ mod inner {
     }
 
     pub fn now() -> i64 {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        now.map_or(0, |t| t.as_secs() as i64)
+        super::wall_clock()
     }
 }
 
@@ -316,9 +599,23 @@ pub fn has_bin(path: &Path) -> bool {
     inner::has_bin(path)
 }
 
-/// Moves files to the Recycle Bin.
+/// Moves files to the Recycle Bin, or the Trash.
 pub fn recycle(files: &[PathBuf]) -> Result<(), String> {
     inner::recycle(files)
+}
+
+/// Has "Quit" of the Mac ask NIPP first. Elsewhere closing the window does.
+pub fn catch_quit(_ctx: &egui::Context) {
+    #[cfg(target_os = "macos")]
+    inner::catch_quit(_ctx);
+}
+
+/// Whether "Quit" was chosen since the last time.
+pub fn quit_asked() -> bool {
+    #[cfg(target_os = "macos")]
+    return inner::quit_asked();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 pub fn free_memory_mb() -> Option<f32> {
@@ -359,5 +656,29 @@ mod tests {
         assert!(idle <= total && total > 0);
         assert!(now() > 1_700_000_000);
         volumes();
+        let here = std::env::temp_dir();
+        assert!(cfg!(target_os = "linux") || free_space(&here).unwrap() > 1 << 20);
+        keep_awake(true);
+        keep_awake(false);
+    }
+
+    /// Needs a card at `NIPP_CARD`, which the Mac build makes.
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore]
+    fn a_card_and_the_trash() {
+        let root = PathBuf::from(std::env::var("NIPP_CARD").unwrap());
+        let card = volumes().into_iter().find(|v| v.root == root).unwrap();
+        println!("{card:?}, free: {:?}", free_space(&root));
+        assert!(card.is_removable && card.serial != 0 && !has_bin(&root));
+        assert_eq!(super::root(&root.join("DCIM/a.jpg")), root);
+        assert!(volumes().iter().all(|v| v.root != Path::new("/")));
+        let home = std::env::home_dir().unwrap();
+        assert!(has_bin(&home));
+        let file = home.join(format!("nipp trash tëst {}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        recycle(std::slice::from_ref(&file)).unwrap();
+        assert!(!file.exists());
+        println!("missing file: {}", recycle(&[file]).unwrap_err());
     }
 }

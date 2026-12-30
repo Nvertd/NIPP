@@ -425,6 +425,9 @@ pub fn in_words(e: &io::Error) -> String {
     match e.kind() {
         ErrorKind::StorageFull => "the drive is full".to_owned(),
         ErrorKind::NotFound => "it is not there anymore".to_owned(),
+        ErrorKind::PermissionDenied if cfg!(target_os = "macos") => {
+            "macOS doesn't allow it. See System Settings, Privacy & Security, Files and Folders".to_owned()
+        }
         ErrorKind::PermissionDenied => "Windows doesn't allow it".to_owned(),
         _ => e.to_string(),
     }
@@ -439,6 +442,11 @@ fn keep_dates(file: &File, about: &Metadata) -> io::Result<()> {
     #[cfg(windows)]
     if let Ok(created) = about.created() {
         use std::os::windows::fs::FileTimesExt;
+        times = times.set_created(created);
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(created) = about.created() {
+        use std::os::macos::fs::FileTimesExt;
         times = times.set_created(created);
     }
     file.set_times(times)
@@ -494,7 +502,39 @@ fn open_uncached(path: &Path) -> io::Result<File> {
         // SAFETY: the file is open through the call
         unsafe { posix_fadvise(file.as_raw_fd(), 0, 0, DONT_NEED) };
     }
+    #[cfg(target_os = "macos")]
+    forget(&file);
     Ok(file)
+}
+
+/// Has macOS drop what it still has of a file in memory, and read it from the
+/// drive from now on.
+#[cfg(target_os = "macos")]
+fn forget(file: &File) {
+    use std::ffi::c_void;
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" {
+        fn fcntl(file: i32, what: i32, ...) -> i32;
+        fn mmap(at: *mut c_void, len: usize, may: i32, how: i32, file: i32, from: i64) -> *mut c_void;
+        fn msync(at: *mut c_void, len: usize, how: i32) -> i32;
+        fn munmap(at: *mut c_void, len: usize) -> i32;
+    }
+    const NO_CACHE: i32 = 48;
+    const READ: i32 = 1;
+    const SHARED: i32 = 1;
+    const INVALIDATE: i32 = 2;
+    let len = file.metadata().map_or(0, |m| m.len()) as usize;
+    // SAFETY: the file is open through the calls, and nothing uses the map
+    unsafe {
+        fcntl(file.as_raw_fd(), NO_CACHE, 1i32);
+        if len > 0 {
+            let map = mmap(std::ptr::null_mut(), len, READ, SHARED, file.as_raw_fd(), 0);
+            if map as isize != -1 {
+                msync(map, len, INVALIDATE);
+                munmap(map, len);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -502,6 +542,39 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// How much of a file macOS has in memory, before and after.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_copy_is_read_back_from_the_drive() {
+        use std::ffi::c_void;
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn mmap(at: *mut c_void, len: usize, may: i32, how: i32, file: i32, from: i64) -> *mut c_void;
+            fn munmap(at: *mut c_void, len: usize) -> i32;
+            fn mincore(at: *const c_void, len: usize, out: *mut u8) -> i32;
+        }
+        const LEN: usize = 24 << 20;
+        let path = std::env::temp_dir().join(format!("nipp-uncached-{}", std::process::id()));
+        fs::write(&path, vec![7u8; LEN]).unwrap();
+        let file = File::open(&path).unwrap();
+        file.sync_all().unwrap();
+        let in_memory = || {
+            let mut pages = vec![0u8; LEN / 4096];
+            unsafe {
+                let map = mmap(std::ptr::null_mut(), LEN, 1, 1, file.as_raw_fd(), 0);
+                assert_eq!(mincore(map, LEN, pages.as_mut_ptr()), 0);
+                munmap(map, LEN);
+            }
+            pages.iter().filter(|p| **p & 1 == 1).count()
+        };
+        let before = in_memory();
+        super::forget(&file);
+        let after = in_memory();
+        fs::remove_file(&path).unwrap();
+        println!("in memory: {before} pages, then {after}");
+        assert!(before > 100 && after < before / 10, "{before} then {after}");
+    }
 
     #[derive(Default)]
     struct Notes {

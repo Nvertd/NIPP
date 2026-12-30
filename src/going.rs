@@ -14,8 +14,10 @@ use crate::places::Kind;
 use crate::shelves::{File, Shelf, Shelves, key};
 use crate::system;
 
-/// The longest path Windows takes.
-const LONGEST: usize = 259;
+/// Whose rules apply here.
+const SYSTEM: &str = if cfg!(target_os = "macos") && !cfg!(test) { "macOS" } else { "Windows" };
+/// The longest path it takes.
+const LONGEST: usize = if cfg!(target_os = "macos") && !cfg!(test) { 1000 } else { 259 };
 
 /// All settings of the Copy or Move page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -200,7 +202,7 @@ pub fn folder(typed: &str) -> Result<PathBuf, String> {
         return if text.starts_with('/') {
             Ok(PathBuf::from(text))
         } else {
-            Err("Type a whole path, such as /home/photos".to_owned())
+            Err("Type a whole path, such as /Users/me/Pictures".to_owned())
         };
     }
     let text = text.replace('/', "\\");
@@ -302,7 +304,7 @@ pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) ->
         let too_long = folders.iter().map(|f| f.join(row.name()).to_string_lossy().chars().count()).max();
         let problem = target.problem.or_else(|| {
             let long = too_long.filter(|n| *n > LONGEST)?;
-            Some(format!("The path is too long for Windows, {long} of {LONGEST} characters"))
+            Some(format!("The path is too long for {SYSTEM}, {long} of {LONGEST} characters"))
         });
         if !has_all || problem.is_some() {
             if let Some(problem) = problem {

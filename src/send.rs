@@ -18,9 +18,9 @@ const TOOLS: [Tool; 2] = [
 ];
 const OPERATIONS: [Tool; 4] = [
     (Icon::Pencil, "Rename", "New names from tokens, or search and replace.", Op::Rename),
-    (Icon::Copy, "Copy", "To the PC or another drive, or to several places.", Op::Copy),
+    (Icon::Copy, "Copy", if cfg!(target_os = "macos") { "To the Mac or another drive, or to several places." } else { "To the PC or another drive, or to several places." }, Op::Copy),
     (Icon::Move, "Move", "To another folder. The originals go once each copy is checked.", Op::Move),
-    (Icon::Bin, "Delete", "More ways to choose, and the Recycle Bin.", Op::Delete),
+    (Icon::Bin, "Delete", if cfg!(windows) { "More ways to choose, and the Recycle Bin." } else { "More ways to choose, and the Trash." }, Op::Delete),
 ];
 
 impl App {

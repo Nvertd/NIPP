@@ -143,6 +143,7 @@ pub struct App {
 impl App {
     pub fn new(ctx: &Context, mut settings: Settings) -> App {
         theme::install(ctx);
+        system::catch_quit(ctx);
         theme::set_light(ctx, settings.light);
         let own: Vec<_> = settings.name_formats.iter().map(|f| (f.name.clone(), f.pieces.clone())).collect();
         settings.more.start_presets(&own);
@@ -600,6 +601,9 @@ impl App {
     // ---- leaving
 
     fn leave(&mut self, ctx: &Context) {
+        if system::quit_asked() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         let close_asked = ctx.input(|i| i.viewport().close_requested());
         let (failed, _) = self.save_problems();
         let busy = !self.unsaved.is_empty() || self.worker.is_busy();
@@ -841,6 +845,10 @@ impl App {
                 continue;
             }
             let combo = Combo::pressed(key, modifiers);
+            if cfg!(target_os = "macos") && key == Key::W && modifiers.command {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                continue;
+            }
             if is_typing && !combo.ctrl {
                 continue;
             }

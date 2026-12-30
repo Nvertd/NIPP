@@ -276,7 +276,7 @@ impl App {
             let tip = if shift.is_some() {
                 "Sets the clock of the second to match the first"
             } else {
-                "Select one photo from each first, with Ctrl+click"
+                if cfg!(target_os = "macos") { "Select one photo from each first, with Cmd+click" } else { "Select one photo from each first, with Ctrl+click" }
             };
             let button = Btn::new("The 2 selected photos show the same moment").small().tip(tip).show(ui);
             if let Some((place, seconds)) = shift

@@ -111,7 +111,7 @@ impl App {
         theme::area(ui, about, egui::Layout::top_down(egui::Align::Min), |ui| {
             let text = "Click an action, then press its new key. Ctrl, Alt and Shift can be held with it, or be the \
                         key: press and release one alone.";
-            caption(ui, text);
+            caption(ui, if cfg!(target_os = "macos") { text.replace("Ctrl, Alt", "Cmd, Option") } else { text.to_owned() });
         });
         theme::area(ui, reset, theme::row_layout_right(), |ui| {
             ui.add_enabled_ui(self.settings.keys.is_any_changed(), |ui| {

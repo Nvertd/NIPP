@@ -1325,7 +1325,7 @@ impl App {
             let is_bad = problem.is_some();
             naming.editor.show_field(ui, &about, "Path and name", "Type text, or add tokens", is_bad);
             close |= naming.editor.field.is_entered;
-            caption(ui, "A \\ makes a folder. A folder is left out for photos that have no value for it.");
+            caption(ui, &system::shown("A \\ makes a folder. A folder is left out for photos that have no value for it."));
             let list = right.bottom() - ui.cursor().top() - theme::FIELD - 10.0;
             naming.editor.show_tokens(ui, &about, more, list.max(120.0));
             naming.editor.show_letters(ui);
@@ -1631,7 +1631,7 @@ impl App {
                 }
                 ui.add_space(6.0);
                 theme::title(ui, "To");
-                let choices = [(false, Label::Text("Recycle Bin"), ""), (true, Label::Text("For good"), "")];
+                let choices = [(false, Label::Text(system::BIN), ""), (true, Label::Text("For good"), "")];
                 let off: &[bool] = if no_bin.is_empty() { &[] } else { &[false] };
                 if let Some(for_good) = theme::wide_segment(ui, "to", for_good, &choices, off) {
                     self.settings.more.for_good = for_good;
@@ -1640,10 +1640,10 @@ impl App {
                 let drives: Vec<String> = no_bin.iter().map(|d| tasks::drive_name(d)).collect();
                 let drives = drives.join(" and ");
                 match (no_bin.len(), for_good) {
-                    (0, false) => _ = caption(ui, "You can restore them from the Recycle Bin."),
+                    (0, false) => _ = caption(ui, format!("You can restore them from the {}.", system::BIN)),
                     (0, true) => {}
-                    (1, _) => _ = caption(ui, format!("{drives} is a card or stick. Those have no Recycle Bin.")),
-                    _ => _ = caption(ui, format!("{drives} are cards or sticks. Those have no Recycle Bin.")),
+                    (1, _) => _ = caption(ui, format!("{drives} is a card or stick. Those have no {}.", system::BIN)),
+                    _ => _ = caption(ui, format!("{drives} are cards or sticks. Those have no {}.", system::BIN)),
                 }
             });
         });
@@ -1668,7 +1668,7 @@ impl App {
             }
             let text = match for_good {
                 true => format!("Delete {}", count(n, unit)),
-                false => format!("Move {} to the Recycle Bin", count(n, unit)),
+                false => format!("Move {} to the {}", count(n, unit), system::BIN),
             };
             let look = if for_good { Look::Danger } else { Look::Primary };
             let button = Btn::new(&text).look(look).height(40.0).width(low.width());

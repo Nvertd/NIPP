@@ -1,0 +1,28 @@
+name: Mac version
+on:
+  push:
+    paths: ["mac/**", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - name: Build
+        run: mac/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NIPP for Mac
+          path: target/mac/NIPP for Mac.zip
+      - name: Test
+        run: mac/test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test pictures
+          path: target/mac-test
+          if-no-files-found: ignore

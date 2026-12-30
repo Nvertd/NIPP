@@ -225,10 +225,10 @@ fn shortcut_list(keys: &Keys, double_click: bool) -> Vec<(String, String)> {
         ("Tab", "Go to the next button or field"),
         ("Hold mouse", "Magnify while held. Move away to glide, further is faster."),
         ("Scroll", "Magnify the photo"),
-        ("Ctrl or Shift+click", "Select several"),
+        (if cfg!(target_os = "macos") { "Cmd or Shift+click" } else { "Ctrl or Shift+click" }, "Select several"),
         ("Left drag", "In the grid, select photos fully inside the box"),
         ("Right drag", "In the grid, select every photo the box touches"),
-        ("Ctrl+drag", "Add to the selection"),
+        (if cfg!(target_os = "macos") { "Cmd+drag" } else { "Ctrl+drag" }, "Add to the selection"),
         ("Click the gray area", "In the grid, deselect"),
         ("Drag a line", "Resize the sections. Double-click to reset."),
     ];

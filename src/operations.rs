@@ -199,7 +199,7 @@ impl App {
         let wrap = |text: &str, font, color| ui.painter().layout(text.to_owned(), font, color, text_width);
         let mut warning = vec![
             wrap("This is permanent.", bold(16.0), p.text),
-            wrap("The files skip the Recycle Bin and can't be restored.", regular(13.0), p.text),
+            wrap(&format!("The files skip the {} and can't be restored.", crate::system::BIN), regular(13.0), p.text),
         ];
         if is_all {
             warning.push(wrap("This is every photo in the folder.", bold(13.0), p.text));

@@ -9,6 +9,7 @@ use egui::{
     Stroke, StrokeKind, TextFormat, Ui, Vec2, pos2, vec2,
 };
 
+use crate::system;
 use crate::icons::Icon;
 use crate::more::{More, NamePreset};
 use crate::name_field::NameField;
@@ -240,7 +241,7 @@ impl NameEditor {
                         let chip = self.chosen.get(&token).cloned().unwrap_or_else(|| Chip::new(token));
                         let is_dead = self.dead.contains(&token);
                         let value = match (token, about.sample) {
-                            (Token::Subfolder, _) => "\\".to_owned(),
+                            (Token::Subfolder, _) => system::shown("\\"),
                             (_, Some((id, photo, _))) => chip.value(id, photo, 0, about.once),
                             _ => String::new(),
                         };
@@ -467,7 +468,7 @@ fn preset_row(ui: &mut Ui, i: usize, preset: &NamePreset, about: &About, is_on: 
     let example = about.sample.map(|(id, photo, n)| {
         let target = names::target(&preset.pieces, preset.letters, id, photo, n, about.once);
         let all = target.folders.iter().map(String::as_str).chain([target.stem.as_str()]);
-        all.collect::<Vec<_>>().join("\\")
+        system::shown(&all.collect::<Vec<_>>().join("\\"))
     });
     let (second, color) = match dead.is_empty() {
         true => (example.unwrap_or_default(), p.muted),

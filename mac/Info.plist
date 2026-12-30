@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>NIPP</string>
+	<key>CFBundleDisplayName</key><string>NIPP</string>
+	<key>CFBundleIdentifier</key><string>io.github.nvertd.nipp</string>
+	<key>CFBundleExecutable</key><string>NIPP</string>
+	<key>CFBundleIconFile</key><string>NIPP</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleShortVersionString</key><string>1.0.0</string>
+	<key>CFBundleVersion</key><string>1.0.100.1</string>
+	<key>CFBundleGetInfoString</key><string>NIPP 1.0.0 Beta 1</string>
+	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSRemovableVolumesUsageDescription</key><string>NIPP shows, marks and copies the photos on memory cards and drives.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>NIPP shows, marks and copies the photos in the folders you open.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>NIPP shows, marks and copies the photos in the folders you open.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>NIPP shows, marks and copies the photos in the folders you open.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>NIPP shows, marks and copies the photos in the folders you open.</string>
+</dict>
+</plist>

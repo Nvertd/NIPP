@@ -478,7 +478,9 @@ pub fn now() -> f64 {
         (days * 86400 + hour * 3600 + minute * 60 + second) as f64
     }
     #[cfg(not(windows))]
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+    {
+        crate::system::now() as f64
+    }
 }
 
 /// A number that differs every time, to start random names from.
@@ -589,7 +591,7 @@ pub fn has_folders(pieces: &[Piece]) -> bool {
 /// A format in words, such as "[Date taken]_[Original name]".
 pub fn in_words(pieces: &[Piece]) -> String {
     let piece = |piece: &Piece| match piece {
-        Piece::Text(text) => text.clone(),
+        Piece::Text(text) => crate::system::shown(text),
         Piece::Token(chip) => format!("[{}]", chip.token.name()),
     };
     pieces.iter().map(piece).collect()
@@ -683,7 +685,7 @@ pub fn target(pieces: &[Piece], letters: Letters, id: usize, photo: &Photo, n: u
     let is_short = folders.len() < all;
     let of_folder = |folder: &String| {
         problem(folder).map(|why| match why {
-            NOT_ALLOWED => format!("\"{folder}\" can't be a folder: Windows doesn't allow this name"),
+            NOT_ALLOWED => format!("\"{folder}\" can't be a folder: this name doesn't work on Windows"),
             _ => why
                 .replace("The name is empty", "There is an empty folder name")
                 .replace("A name", "A folder name")
@@ -1000,7 +1002,8 @@ pub fn plan(photos: &[(usize, &Photo)], skip: &HashSet<usize>, naming: &Naming, 
     (rows, is_usable)
 }
 
-const NOT_ALLOWED: &str = "Windows doesn't allow this name";
+const NOT_ALLOWED: &str =
+    if cfg!(windows) || cfg!(test) { "Windows doesn't allow this name" } else { "This name only works on a Mac, not on Windows" };
 const FORBIDDEN: &str = "\\/:*?\"<>|";
 
 /// A value from a photo can hold signs that Windows doesn't allow.
