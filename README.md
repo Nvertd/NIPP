@@ -2,14 +2,29 @@
 
 A program for Windows and Mac for the work before Lightroom or Capture One: look through photos from a memory card, mark them, rename them, copy or move them, convert infrared and ultraviolet RAWs, and export to other formats.
 
-**This is a test version (beta).** Please try it on copies of a few photos first.
+Current version: **1.0.0 Beta 1**
 
-## Download
+## Disclaimer
 
-From [Releases](https://github.com/Nvertd/NIPP/releases):
+- **This is a test version (beta).** Try it on copies of a few photos first, and keep a backup of your originals.
+- **Cameras:** tested with the raw files (ARW) of the Sony A7R II and A7R VI. Other Sony Alpha cameras should work, but are untested. JPEG, TIFF, PNG, PSD and WebP open too.
+- **Mac:** the Mac version is new and has had less testing. It has had automatic tests only, not yet with real memory cards or real raw photos.
 
-- **Windows 10 or 11, 64-bit:** `NIPP-Windows.exe`. It needs no installation. Windows may warn about an unknown publisher because the program is not signed: click "More info", then "Run anyway".
-- **macOS 11 or newer, Apple silicon:** `NIPP-Mac.zip`. Open it and drag NIPP into Applications. The app is not signed, so macOS blocks it the first time: open System Settings, then Privacy & Security, and click "Open Anyway". The Mac version is new and has had less testing.
+## Installation
+
+Download from [Releases](https://github.com/Nvertd/NIPP/releases), under Assets.
+
+**Windows 10 or 11, 64-bit**
+
+1. Download `NIPP-Windows.exe`.
+2. Double-click it. Nothing needs to be installed.
+3. If Windows warns about an unknown publisher, click "More info", then "Run anyway". The warning appears because the program is not signed.
+
+**macOS 11 or newer, Apple silicon**
+
+1. Download `NIPP-Mac.zip`.
+2. Open it and drag NIPP into Applications.
+3. The app is not signed, so macOS blocks it the first time: open System Settings, then Privacy & Security, and click "Open Anyway".
 
 ## What it does
 
@@ -19,7 +34,22 @@ From [Releases](https://github.com/Nvertd/NIPP/releases):
 - **UV/IR Convert** develops RAW photos from infrared, ultraviolet and full-spectrum cameras, with white balance and swapped color channels, and shows before and after. The new files note what was done to them.
 - **Export** writes TIFF, PSD, PNG, JPEG and WebP, with color space, size and sharpening to choose. It can also use the JPEG that the camera put in the RAW photo.
 
-It was made for the raw files (ARW) of the Sony A7R II and A7R VI, and opens JPEG, TIFF, PNG, PSD and WebP too. Other cameras are untested.
+## What is new
+
+1.0.0 Beta 1 is the first beta and the first version for Mac. Since Alpha 21.2 it also has:
+
+- A token for the export format in file and folder names
+- Colored After WB and After swap buttons
+- A fuller export summary in UV/IR Convert, with the size and the photo data
+- A tidier Export page, with some explanations shown on hover
+
+## What comes next
+
+- Opening and saving AVIF, HEIC and JPEG XL, and saving DNG
+- Raw exports with colors closer to Sony's own JPEGs
+- Finding focus stacks and panoramas
+
+Plans can change.
 
 ## Build it yourself
 
