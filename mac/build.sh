@@ -31,7 +31,7 @@ if [ ! -f $native/macos/libnipp_native.a ]; then
   tar xzf "$parts/webp.crate" -C "$parts/webp" --strip-components 1
   for arch in arm64 x86_64; do
     rm -rf "${parts:?}/work-$arch"
-    $native/build.sh macos-$arch "$parts/raw" "$parts/webp/vendor" "$parts/work-$arch"
+    bash $native/build.sh macos-$arch "$parts/raw" "$parts/webp/vendor" "$parts/work-$arch"
   done
   mkdir -p $native/macos
   lipo -create $native/macos-arm64/libnipp_native.a $native/macos-x86_64/libnipp_native.a -output $native/macos/libnipp_native.a
