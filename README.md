@@ -1,12 +1,15 @@
 # NIPP – Nvertd Image Pre-Processing
 
-A Windows program for the work before Lightroom or Capture One: look through photos from a memory card, mark them, rename them, copy or move them, convert infrared and ultraviolet RAWs, and export to other formats.
+A program for Windows and Mac for the work before Lightroom or Capture One: look through photos from a memory card, mark them, rename them, copy or move them, convert infrared and ultraviolet RAWs, and export to other formats.
 
 **This is a test version (beta).** Please try it on copies of a few photos first.
 
 ## Download
 
-Get the `.exe` from [Releases](https://github.com/Nvertd/NIPP/releases). It needs no installation. Windows may warn about an unknown publisher because the program is not signed: click "More info", then "Run anyway".
+From [Releases](https://github.com/Nvertd/NIPP/releases):
+
+- **Windows 10 or 11, 64-bit:** `NIPP-Windows.exe`. It needs no installation. Windows may warn about an unknown publisher because the program is not signed: click "More info", then "Run anyway".
+- **macOS 11 or newer, Apple silicon:** `NIPP-Mac.zip`. Open it and drag NIPP into Applications. The app is not signed, so macOS blocks it the first time: open System Settings, then Privacy & Security, and click "Open Anyway". The Mac version is new and has had less testing.
 
 ## What it does
 
@@ -26,7 +29,7 @@ With [Rust](https://rustup.rs) installed:
 cargo build --release
 ```
 
-Windows builds use the `x86_64-pc-windows-gnu` target. LibRaw and libwebp are included ready-made for 64-bit Windows (GNU) and Linux in `libraries/native`; `build.sh` there makes them again from their sources.
+Windows builds use the `x86_64-pc-windows-gnu` target. LibRaw and libwebp are included ready-made for 64-bit Windows (GNU) and Linux in `libraries/native`; `build.sh` there makes them again from their sources. On a Mac, `mac/build.sh` fetches those sources and makes the app.
 
 ## License
 
