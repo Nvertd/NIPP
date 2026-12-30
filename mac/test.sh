@@ -29,7 +29,8 @@ open target/mac/NIPP.app
 sleep 15
 screencapture -x $out/home.png
 pmset -g assertions | grep -i nipp
-step osascript -e 'tell application "NIPP" to quit'
+# NIPP answers "not yet" and closes by itself, so this reports "User canceled"
+osascript -e 'tell application "NIPP" to quit'
 sleep 4
 if pgrep -x NIPP; then echo "::error::did not quit"; bad=1; fi
 cat "$data/nipp.log"
