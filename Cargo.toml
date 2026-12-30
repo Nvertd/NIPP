@@ -1,6 +1,6 @@
 [package]
 name = "nipp"
-version = "1.0.0-alpha.21"
+version = "1.0.0-alpha.21.1"
 edition = "2024"
 description = "Nvertd Image Pre-Processing: image tools for before Lightroom or Capture One"
 publish = false
@@ -12,6 +12,7 @@ flate2 = "1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 jpeg-encoder = { path = "libraries/jpeg-encoder", features = ["simd"] }
 kurbo = "0.13"
+png = "0.18"
 pollster = "1.0.3"
 quick-xml = "0.39"
 regex-lite = "0.1.8"

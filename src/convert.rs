@@ -379,6 +379,7 @@ impl Convert {
         }
         let x = seen.left() + seen.width() * self.cut;
         let hit = Rect::from_center_size(pos2(x, seen.center().y), vec2(26.0, seen.height()));
+        self.viewer.covered = Some(hit);
         let response = ui.interact(hit, Id::unique("before and after"), Sense::click_and_drag());
         if let Some(at) = response.interact_pointer_pos().filter(|_| response.dragged()) {
             self.cut = ((at.x - seen.left()) / seen.width()).clamp(0.0, 1.0);
@@ -893,6 +894,7 @@ impl App {
             };
             ui.painter().text(at, align, name, bold(13.0), p.muted);
         }
+        self.convert.viewer.covered = None;
         if split {
             let pane = pane_of(0);
             let frame = pane.with_min_y(pane.top() + CAPTION);

@@ -903,10 +903,7 @@ impl App {
             Action::PageDown | Action::PageUp => {}
             Action::First => self.cull.step(isize::MIN / 2, false),
             Action::Last => self.cull.step(isize::MAX / 2, false),
-            Action::SelectAll => {
-                let all = self.cull.order.clone();
-                self.cull.select_all_of(&all);
-            }
+            Action::SelectAll => self.select_all(),
             Action::Keep => self.mark(&Change::Flag(Some(Flag::Keep))),
             Action::Reject => self.mark(&Change::Flag(Some(Flag::Reject))),
             Action::Reset => self.mark(&Change::Flag(None)),

@@ -204,6 +204,8 @@ impl App {
         let about = page.about(&photos, &self.cull.photos, self.cull.version);
         let hint = if has_search { "Empty: remove what was found" } else { "Type text, or add tokens" };
         let editor = &mut page.rename.editor;
+        // what is put in the place of a part has no ending
+        editor.no_ending = has_search;
         let mut changed = editor.show_field(ui, &about, title, hint, false);
         // how the photo in the example ends up
         let row = about.sample.and_then(|(id, ..)| page.rename.rows.iter().find(|r| r.photo == id));

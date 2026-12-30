@@ -175,20 +175,50 @@ impl More {
         let mut more = more.inspect_err(|e| log::write(&format!("ERROR more.json can't be read: {e}"))).ok()?;
         more.film_thumb = if more.film_thumb.is_finite() { more.film_thumb.clamp(FILM.0, FILM.1) } else { 160.0 };
         more.out = Exports::load();
+        more.join();
+        Some(more)
+    }
+
+    /// Puts back what is kept in the other file.
+    fn join(&mut self) {
+        let more = self;
         for (at, name) in std::mem::take(&mut more.out.names) {
             let names = more.name_presets.get_or_insert_default();
             names.insert(at.min(names.len()), name);
         }
-        Some(more)
+        for (plan, name) in [(&mut more.copy, more.out.copy_name.take()), (&mut more.moving, more.out.move_name.take())] {
+            plan.name = name.unwrap_or(std::mem::take(&mut plan.name));
+        }
+        let odd = (std::mem::take(&mut more.out.copy_presets), std::mem::take(&mut more.out.move_presets));
+        for (all, odd) in [(&mut more.copy_presets, odd.0), (&mut more.move_presets, odd.1)] {
+            for (at, preset) in odd {
+                all.insert(at.min(all.len()), preset);
+            }
+        }
+    }
+
+    /// What older versions can read, and the rest.
+    fn apart(&self) -> (More, Exports) {
+        let (mut more, mut out) = (self.clone(), self.out.clone());
+        if let Some(names) = &mut more.name_presets {
+            let odd = names.iter().enumerate().filter(|(_, p)| has_swap(&p.pieces));
+            out.names = odd.map(|(i, p)| (i, p.clone())).collect();
+            names.retain(|p| !has_swap(&p.pieces));
+        }
+        // the same goes for the names that Copy and Move give
+        for (plan, name) in [(&mut more.copy, &mut out.copy_name), (&mut more.moving, &mut out.move_name)] {
+            *name = has_swap(&plan.name).then(|| std::mem::replace(&mut plan.name, Plan::default().name));
+        }
+        let presets = [(&mut more.copy_presets, &mut out.copy_presets), (&mut more.move_presets, &mut out.move_presets)];
+        for (all, odd) in presets {
+            *odd = all.iter().cloned().enumerate().filter(|(_, p)| has_swap(&p.plan.name)).collect();
+            all.retain(|p| !has_swap(&p.plan.name));
+        }
+        (more, out)
     }
 
     pub fn save(&self) {
-        let (mut more, mut out) = (self.clone(), self.out.clone());
-        if let Some(names) = &mut more.name_presets {
-            let odd = names.iter().enumerate().filter(|(_, p)| has_swap(p));
-            out.names = odd.map(|(i, p)| (i, p.clone())).collect();
-            names.retain(|p| !has_swap(p));
-        }
+        let (more, out) = self.apart();
         out.save();
         let text = serde_json::to_string_pretty(&more).expect("these are plain values");
         if let Err(e) = fs::write(Self::path(), text) {
@@ -235,6 +265,22 @@ mod tests {
         assert_eq!(more.visits.iter().map(|v| v.photos).collect::<Vec<_>>(), [4, 3]);
         assert_eq!(more.visit(&["a".into(), "b".into()]).unwrap().photos, 3);
         assert!(more.visit(&["b".into()]).is_none());
+    }
+
+    /// Alpha 20 can't read a plan with the channel swap in it.
+    #[test]
+    fn older_versions_can_read_the_rest() {
+        let swap = vec![Piece::Token(names::Chip::new(names::Token::Swap))];
+        let mut more = More::default();
+        more.copy.name = swap.clone();
+        let plan = Plan { name: swap, ..Plan::default() };
+        more.copy_presets = vec![PagePreset { name: "a".into(), plan: Plan::default() }, PagePreset { name: "b".into(), plan }];
+        let (shared, out) = more.apart();
+        assert!(!serde_json::to_string(&shared).unwrap().contains("Swap"));
+        let mut back: More = serde_json::from_str(&serde_json::to_string(&shared).unwrap()).unwrap();
+        back.out = serde_json::from_str(&serde_json::to_string(&out).unwrap()).unwrap();
+        back.join();
+        assert_eq!((back.copy, back.copy_presets), (more.copy, more.copy_presets));
     }
 
     #[test]

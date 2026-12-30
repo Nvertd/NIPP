@@ -38,6 +38,7 @@ mod more;
 mod name_editor;
 mod name_field;
 mod names;
+mod opened;
 mod operations;
 mod page;
 mod panel;

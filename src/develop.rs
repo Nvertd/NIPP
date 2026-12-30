@@ -5,14 +5,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::color::{self, Source, Space};
 use crate::exif::{self, Meta};
+use crate::files::Form;
 use crate::formats::Look;
 use crate::marks::Marks;
 use crate::metadata::Data;
+use crate::opened;
 use crate::picture;
 use crate::raw::{Balance, Picture16, Raw, share_rows};
 use crate::resize;
 use crate::write;
-use crate::xmp;
+use crate::xmp::{self, Made, Step};
 
 /// Which channel gives red, green and blue.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -44,14 +46,30 @@ impl Swap {
         }
     }
 
-    /// What the token in file names stands for.
-    pub fn in_names(self) -> &'static str {
+    /// As NIPP notes it in files, and as it is in names.
+    pub fn code(self) -> &'static str {
         match self {
             Swap::RedBlue => "RB_Swapped",
             Swap::RedGreen => "RG_Swapped",
             Swap::GreenBlue => "GB_Swapped",
             Swap::Forward => "RGB_Rotated",
             Swap::Backward => "RBG_Rotated",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Swap> {
+        SWAPS.into_iter().find(|s| s.code().eq_ignore_ascii_case(code.trim()))
+    }
+
+    /// What the token in file names stands for: with its letters, with the
+    /// word shortened, only the letters or only the word.
+    pub fn in_names(self, format: &str) -> String {
+        let (letters, word) = self.code().split_once('_').unwrap_or_default();
+        match format {
+            "short" => format!("{letters}_{}", if word == "Swapped" { "Swap" } else { "Rot" }),
+            "letters" => letters.to_owned(),
+            "word" => word.to_owned(),
+            _ => self.code().to_owned(),
         }
     }
 
@@ -133,6 +151,32 @@ impl Colors {
             }
         };
         format!("{balance}, {}", self.swap.name().trim_end_matches(" (default)"))
+    }
+}
+
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Auto => "Auto",
+            Mode::Camera => "Camera",
+            Mode::Manual => "Manual",
+        }
+    }
+}
+
+impl Colors {
+    /// What the new file says about how it was made.
+    fn made(&self, original: &str, factors: Option<[f32; 3]>) -> Made {
+        let program = format!("NIPP {} {}", crate::changelog::VERSION, crate::changelog::STAGE);
+        let step = Step { when: crate::files::now(), program: program.trim().to_owned(), what: self.in_words() };
+        Made {
+            swap: Some(self.swap),
+            balance: self.balance.name().to_owned(),
+            factors,
+            original: original.to_owned(),
+            version: program.trim_start_matches("NIPP ").trim().to_owned(),
+            steps: vec![step],
+        }
     }
 }
 
@@ -246,10 +290,11 @@ fn match_camera(picture: &mut Picture16, space: Space, file: &[u8], meta: &Meta,
 }
 
 /// The bytes of the finished file. `file` is the whole photo, `meta` what is
-/// known from it.
+/// known from it, and `name` its name.
 pub fn make(
     file: Vec<u8>,
-    is_jpeg: bool,
+    form: Form,
+    name: &str,
     meta: &Meta,
     marks: &Marks,
     recipe: &Recipe,
@@ -257,16 +302,22 @@ pub fn make(
 ) -> Result<Vec<u8>, String> {
     let look = &recipe.look;
     let space = look.used_space();
-    let data = look.keep_data.then(|| {
-        let mut data = Data::read(&file);
+    let mut data = look.keep_data.then(|| {
+        let mut data = Data::read(&file, form);
         // NIPP's marks, without the settings that an editor may have left
         let packet = xmp::update(None, &Marks::default(), marks, &crate::files::now());
         data.xmp = packet.ok().flatten().map(|(text, _)| text.into_bytes());
+        if let Some(made) = &meta.made {
+            data.xmp = Some(xmp::with_made(data.xmp.take(), made));
+        }
         data
     });
 
-    let mut picture = if is_jpeg {
-        let (picture, source) = open_jpeg(&file, meta.orientation)?;
+    let mut picture = if form != Form::Raw {
+        let (picture, source) = match form {
+            Form::Jpeg => open_jpeg(&file, meta.orientation)?,
+            _ => opened::whole(&file, form, meta.orientation, threads)?,
+        };
         drop(file);
         let mut picture = picture;
         if let Some(colors) = &recipe.colors {
@@ -276,6 +327,10 @@ pub fn make(
         picture
     } else {
         let raw = Raw::open(&file)?;
+        if let (Some(data), Some(colors)) = (&mut data, &recipe.colors) {
+            let made = colors.made(name, raw.factors(colors.balance()));
+            data.xmp = Some(xmp::with_made(data.xmp.take(), &made));
+        }
         match &recipe.colors {
             // the swap is made in sRGB, as the converter always did
             Some(colors) => {
@@ -385,7 +440,7 @@ mod tests {
                     look.set_deep(deep);
                     let bytes = std::fs::read(path).unwrap();
                     let t = std::time::Instant::now();
-                    let file = make(bytes, photo.is_jpeg, &photo.meta, &marks, &Recipe { look, colors }, 4).unwrap();
+                    let file = make(bytes, photo.form, &photo.name, &photo.meta, &marks, &Recipe { look, colors }, 4).unwrap();
                     println!("{stem} {name} {format:?}: {:.1} MB in {:.1?}", file.len() as f64 / 1e6, t.elapsed());
                     std::fs::write(out.join(format!("{stem}_{name}{}", format.ending())), file).unwrap();
                 }

@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use regex_lite::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
+use crate::develop::Swap;
 use crate::exif::{Drive, date_from_days};
 use crate::facts;
 use crate::marks::Flag;
@@ -25,7 +26,7 @@ pub enum Token {
     Subfolder,
     /// The folders between the opened one and the photo.
     Hierarchy,
-    /// Which channels UV/IR Convert swaps.
+    /// Which channels UV/IR Convert swaps, or did when it made the file.
     Swap,
     Folder,
     ParentFolder,
@@ -153,6 +154,8 @@ pub enum Kind {
     Random,
     /// As a number or in words.
     Rating,
+    /// With its letters, the word, or both.
+    Swap,
     /// With these formats to pick from.
     Dated(&'static [&'static str]),
 }
@@ -241,6 +244,7 @@ impl Token {
             Token::Minute | Token::TodayMinute => Kind::Dated(&["mm", "m"]),
             Token::Second | Token::TodaySecond => Kind::Dated(&["ss", "s"]),
             Token::Rating => Kind::Rating,
+            Token::Swap => Kind::Swap,
             _ => Kind::Plain,
         }
     }
@@ -263,7 +267,7 @@ pub struct Once {
     pub seed: u64,
     pub now: f64,
     /// The channel swap, in UV/IR Convert.
-    pub swap: Option<&'static str>,
+    pub swap: Option<Swap>,
 }
 
 impl Once {
@@ -347,7 +351,10 @@ impl Chip {
                 Kind_::Folder => String::new(),
                 _ => volume_name(&photo.place.name).to_owned(),
             },
-            Token::Swap => once.swap.unwrap_or_default().to_owned(),
+            Token::Swap => {
+                let swap = once.swap.or(m.made.as_ref().and_then(|made| made.swap));
+                swap.map(|swap| swap.in_names(&self.format)).unwrap_or_default()
+            },
             Token::Hierarchy => {
                 let inside = photo.folder().strip_prefix(&photo.place.path).unwrap_or(Path::new(""));
                 let parts = inside.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
@@ -615,7 +622,7 @@ pub fn dead_tokens(pieces: &[Piece], photos: &[(usize, &Photo)], once: Once) -> 
 
 pub fn about_dead(dead: &[Token]) -> String {
     if dead == [Token::Swap] {
-        return "Channel swap works only in UV/IR Convert".to_owned();
+        return "Channel swap is only known in UV/IR Convert, and for files it made since Alpha 21.1".to_owned();
     }
     let names: Vec<&str> = dead.iter().map(|t| t.name()).collect();
     if names.is_empty() { String::new() } else { format!("None of these photos has a value for {}", names.join(" or ")) }
@@ -689,6 +696,10 @@ pub fn examples(chip: &Chip, id: usize, photo: &Photo, once: Once) -> (Vec<(Stri
         Kind::Rating => {
             let list = ["number", "words"].map(|f| (f.to_owned(), with(f).value(id, photo, 0, once)));
             (list.into(), "")
+        }
+        Kind::Swap => {
+            let list = ["", "short", "letters", "word"].map(|f| (f.to_owned(), with(f).value(id, photo, 0, once)));
+            (if list[0].1.is_empty() { Vec::new() } else { list.into() }, "")
         }
         Kind::Dated(formats) => {
             let list = |value: &dyn Fn(&str) -> String| -> Vec<(String, String)> {
@@ -1107,6 +1118,21 @@ mod tests {
         let camera = [Token::Shutter, Token::Aperture, Token::Focal, Token::Iso].map(value);
         assert_eq!(camera, ["1-200s", "f3.5", "45mm", "100"]);
         assert_eq!([Token::Copyright, Token::Latitude, Token::Longitude].map(value), ["2026- me-", "-35.5", "139.25"]);
+    }
+
+    #[test]
+    fn a_channel_swap_has_four_lengths() {
+        let mut p = photo("a.tif", TIME, Marks::default());
+        let chip = |format: &str| Chip { format: format.into(), ..Chip::new(Token::Swap) };
+        let all = |p: &Photo, once: Once| ["", "short", "letters", "word"].map(|f| chip(f).value(0, p, 0, once));
+        assert_eq!(all(&p, Once::default()), ["", "", "", ""]);
+        // from the page, or else from what the file says
+        let once = Once { swap: Some(Swap::RedBlue), ..Once::default() };
+        assert_eq!(all(&p, once), ["RB_Swapped", "RB_Swap", "RB", "Swapped"]);
+        let made = crate::xmp::Made { swap: Some(Swap::Backward), ..Default::default() };
+        Arc::get_mut(&mut p.meta).unwrap().made = Some(made);
+        assert_eq!(all(&p, Once::default()), ["RBG_Rotated", "RBG_Rot", "RBG", "Rotated"]);
+        assert!(dead_tokens(&[Piece::Token(chip(""))], &[(0, &p)], Once::default()).is_empty());
     }
 
     #[test]

@@ -67,7 +67,7 @@ impl Operations {
         let mut files = vec![photo.name.clone()];
         let Some(disk) = self.disk.get(photo.folder()) else { return files };
         let jpeg = photo.files.jpeg.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_lowercase());
-        let sidecar = (!photo.is_jpeg).then(|| format!("{}.xmp", names::stem(&photo.name).to_lowercase()));
+        let sidecar = (photo.form != crate::files::Form::Jpeg).then(|| format!("{}.xmp", names::stem(&photo.name).to_lowercase()));
         files.extend(jpeg.into_iter().chain(sidecar).filter_map(|name| disk.get(&name).cloned()));
         files
     }

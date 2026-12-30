@@ -12,10 +12,11 @@ use image::RgbImage;
 use walkdir::WalkDir;
 
 use crate::exif::{self, Meta, Source};
-use crate::files::{self, PhotoFiles, is_jpeg};
+use crate::files::{self, Form, PhotoFiles, is_jpeg};
 use crate::group::Features;
 use crate::log;
 use crate::marks::Marks;
+use crate::opened;
 use crate::picture;
 use crate::places::Place;
 use crate::xmp;
@@ -24,13 +25,13 @@ use crate::xmp;
 pub const TINY: u32 = 160;
 
 /// Photos NIPP can't open yet. They are counted, so they aren't missed.
-const OTHER_PHOTOS: [&str; 14] =
-    ["cr2", "cr3", "nef", "raf", "rw2", "dng", "orf", "pef", "hif", "heic", "heif", "tif", "tiff", "png"];
+const OTHER_PHOTOS: [&str; 13] =
+    ["cr2", "cr3", "nef", "raf", "rw2", "dng", "orf", "pef", "hif", "heic", "heif", "avif", "jxl"];
 
 pub struct Photo {
     pub files: PhotoFiles,
     pub name: String,
-    pub is_jpeg: bool,
+    pub form: Form,
     /// All files of the photo but the marks, and the main one alone.
     pub bytes: u64,
     pub main_bytes: u64,
@@ -56,6 +57,10 @@ pub struct Photo {
 }
 
 impl Photo {
+    pub fn is_raw(&self) -> bool {
+        self.form == Form::Raw
+    }
+
     /// The name, with a note when a JPEG belongs to it.
     pub fn title(&self) -> String {
         if self.files.jpeg.is_some() { format!("{} + JPG", self.name) } else { self.name.clone() }
@@ -220,7 +225,7 @@ fn spread(count: usize) -> Vec<usize> {
 /// Whether a file, by its name, is a photo of any kind or holds the marks of one.
 pub fn is_photo_or_marks(path: &Path) -> bool {
     let kind = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-    is_jpeg(path) || ["arw", "xmp"].contains(&kind.as_str()) || OTHER_PHOTOS.contains(&kind.as_str())
+    Form::of(path).is_some() || kind == "xmp" || OTHER_PHOTOS.contains(&kind.as_str())
 }
 
 /// The photos in a folder with name, size and when they were changed, without
@@ -239,6 +244,7 @@ pub fn list(folder: &Path, stop: impl Fn() -> bool) -> Vec<(String, u64, i64)> {
 /// The photos in a folder, each raw together with the JPEG of the same name.
 fn find(folder: &Path, subfolders: bool, stop: impl Fn() -> bool) -> (Vec<PhotoFiles>, usize) {
     let mut raws = Vec::new();
+    let mut others = Vec::new();
     let mut jpegs = HashMap::new();
     let mut skipped = 0;
     let depth = if subfolders { usize::MAX } else { 1 };
@@ -250,12 +256,12 @@ fn find(folder: &Path, subfolders: bool, stop: impl Fn() -> bool) -> (Vec<PhotoF
             continue;
         }
         let kind = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-        if kind == "arw" {
-            raws.push(path);
-        } else if is_jpeg(&path) {
-            jpegs.insert(path.with_extension("").to_string_lossy().to_lowercase(), path);
-        } else if OTHER_PHOTOS.contains(&kind.as_str()) {
-            skipped += 1;
+        match Form::of(&path) {
+            Some(Form::Raw) => raws.push(path),
+            Some(Form::Jpeg) => _ = jpegs.insert(path.with_extension("").to_string_lossy().to_lowercase(), path),
+            Some(_) => others.push(path),
+            None if OTHER_PHOTOS.contains(&kind.as_str()) => skipped += 1,
+            None => {}
         }
     }
     let mut found: Vec<PhotoFiles> = raws
@@ -265,7 +271,7 @@ fn find(folder: &Path, subfolders: bool, stop: impl Fn() -> bool) -> (Vec<PhotoF
             PhotoFiles { main, jpeg }
         })
         .collect();
-    found.extend(jpegs.into_values().map(|main| PhotoFiles { main, jpeg: None }));
+    found.extend(jpegs.into_values().chain(others).map(|main| PhotoFiles { main, jpeg: None }));
     found.sort_by(|a, b| a.main.cmp(&b.main));
     (found, skipped)
 }
@@ -277,7 +283,7 @@ fn unreadable(files: &PhotoFiles, problem: String) -> Photo {
     Photo {
         files: files.clone(),
         name: files.main.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        is_jpeg: is_jpeg(&files.main),
+        form: Form::of(&files.main).unwrap_or(Form::Raw),
         bytes: info.as_ref().map_or(0, |i| i.len()),
         main_bytes: info.map_or(0, |i| i.len()),
         meta: Arc::new(Meta { orientation: 1, ..Meta::default() }),
@@ -310,17 +316,19 @@ fn read(files: &PhotoFiles) -> Photo {
         Ok(read) => read,
         Err(problem) => return unreadable(files, problem),
     };
-    let tiny = tiny(&mut source, &meta);
+    let form = Form::of(&files.main).unwrap_or(Form::Raw);
+    let tiny = tiny(&mut source, &meta, &files.main, form);
     let (marks, title) = read_marks(files, &meta);
+    let made = meta.xmp.as_deref().and_then(xmp::read_made);
     let paired = files.jpeg.as_ref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |i| i.len());
-    let made = || {
+    let changed = || {
         let modified = std::fs::metadata(&files.main).ok()?.modified().ok()?;
         Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs_f64())
     };
-    let time = meta.precise_time().or_else(made).unwrap_or(0.0);
+    let time = meta.precise_time().or_else(changed).unwrap_or(0.0);
     Photo {
         name: files.main.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        is_jpeg: is_jpeg(&files.main),
+        form: Form::of(&files.main).unwrap_or(Form::Raw),
         bytes: source.len + paired,
         main_bytes: source.len,
         time,
@@ -340,7 +348,7 @@ fn read(files: &PhotoFiles) -> Photo {
         marks,
         not_saved: None,
         seen: 0,
-        meta: Arc::new(Meta { xmp: None, title, ..meta }),
+        meta: Arc::new(Meta { xmp: None, title, made, ..meta }),
         files: files.clone(),
     }
 }
@@ -368,7 +376,11 @@ fn read_marks(files: &PhotoFiles, meta: &Meta) -> (Marks, String) {
 
 /// The small picture. The very small one in the file is enough for it, and
 /// quick to read and decode.
-fn tiny(source: &mut Source, meta: &Meta) -> Result<RgbImage, String> {
+fn tiny(source: &mut Source, meta: &Meta, path: &Path, form: Form) -> Result<RgbImage, String> {
+    if form.is_finished() {
+        let picture = opened::picture(path, form, meta.orientation, TINY, 1, &AtomicBool::new(false))?;
+        return Ok(picture::fit_within(&picture, TINY));
+    }
     let picture = meta.picture_for(100).ok_or("it holds none")?;
     let bytes = source.read(picture.offset, picture.len as usize).map_err(|e| e.to_string())?;
     let small = picture::fit_within(&picture::decode_jpeg(&bytes)?, TINY);
@@ -403,7 +415,7 @@ mod tests {
     fn raws_and_jpegs_of_one_shot_are_one_photo() {
         let dir = std::env::temp_dir().join(format!("nipp-test-{}-find", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
-        for name in ["a.ARW", "a.JPG", "b.jpeg", "c.arw", "d.CR3", "._a.ARW", "notes.txt", "sub/a.JPG"] {
+        for name in ["a.ARW", "a.JPG", "b.jpeg", "c.arw", "d.CR3", "e.tif", "._a.ARW", "notes.txt", "sub/a.JPG"] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         let names = |subfolders| {
@@ -414,8 +426,8 @@ mod tests {
         };
         let own = |n: &str| (n.to_owned(), None);
         let pair = ("a.ARW".to_owned(), Some("a.JPG".to_owned()));
-        assert_eq!(names(false), [pair.clone(), own("b.jpeg"), own("c.arw")]);
-        assert_eq!(names(true), [pair, own("b.jpeg"), own("c.arw"), own("sub/a.JPG")]);
+        assert_eq!(names(false), [pair.clone(), own("b.jpeg"), own("c.arw"), own("e.tif")]);
+        assert_eq!(names(true), [pair, own("b.jpeg"), own("c.arw"), own("e.tif"), own("sub/a.JPG")]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

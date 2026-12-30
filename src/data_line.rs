@@ -111,10 +111,11 @@ impl Fact {
             Name => photo.title(),
             Place => place.to_owned(),
             Folder => photo.folder().display().to_string(),
-            Kind => match (&m.sensor, photo.is_jpeg) {
-                (Some(sensor), _) => format!("Sony RAW, {}-bit", sensor.bits),
-                (None, true) => "JPEG".to_owned(),
-                (None, false) => "Sony RAW".to_owned(),
+            Kind => match (&m.sensor, photo.form, m.bits) {
+                (Some(sensor), ..) => format!("Sony RAW, {}-bit", sensor.bits),
+                (None, crate::files::Form::Raw, _) => "Sony RAW".to_owned(),
+                (None, form, Some(bits)) => format!("{}, {bits}-bit", form.name()),
+                (None, form, None) => form.name().to_owned(),
             },
             Size => facts::size(photo.bytes),
             Dimensions => format!("{} × {}", m.width, m.height),
@@ -123,7 +124,8 @@ impl Fact {
             Date => date_name(facts::date(photo)),
             Time => facts::time(photo),
             Shutter => or(facts::shutter(m)),
-            Aperture => or(facts::aperture(m)),
+            // the icon is an f already
+            Aperture => or(facts::aperture(m).map(|f| f.trim_start_matches("f/").to_owned())),
             Iso => or(m.iso.map(|i| i.to_string())),
             Compensation => or(m.compensation.map(facts::ev)),
             Program => facts::program(m).to_owned(),
@@ -175,7 +177,6 @@ impl Fact {
     /// Only where one is clear without a word.
     fn icon(self, photo: &Photo) -> Option<Icon> {
         Some(match self {
-            Name => Icon::Photo,
             Place => Icon::Number,
             Folder => Icon::Folder,
             Size => Icon::Card,
@@ -198,7 +199,7 @@ impl Fact {
             Mark => Icon::Check,
             Stars => Icon::Star,
             Keywords => Icon::Tag,
-            Kind | ColorSpace | Iso | Program | Firmware | Sequence | ShutterCount | Color => return None,
+            Name | Kind | ColorSpace | Iso | Program | Firmware | Sequence | ShutterCount | Color => return None,
         })
     }
 }

@@ -38,6 +38,8 @@ pub struct NameEditor {
     /// Tokens that no photo has, for `dead_for`.
     dead: HashSet<Token>,
     dead_for: Option<u64>,
+    /// Whether the field leaves out the ending of the file.
+    pub no_ending: bool,
 }
 
 /// The photos that get names.
@@ -93,7 +95,7 @@ impl NameEditor {
     pub fn show_field(&mut self, ui: &mut Ui, about: &About, name: &str, hint: &str, is_bad: bool) -> bool {
         let p = palette(ui.ctx());
         self.field.dead = names::dead_tokens(&self.field.pieces(), about.photos, about.once);
-        self.field.ending = about.ending();
+        self.field.ending = if self.no_ending { String::new() } else { about.ending() };
         let top = ui.cursor().min;
         let width = ui.available_width();
         let mut changed = self.field.show(ui, name, hint);
@@ -603,7 +605,14 @@ fn format_button(ui: &mut Ui, example: &str, format: &str, is_on: bool) -> bool 
     ui.painter().galley(rect.center() - text.size() / 2.0, text, color);
     theme::focus_ring(ui, &response, rect, 6);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, is_on, example));
-    response.on_hover_text(format).clicked()
+    let tip = match format {
+        "" => "Full name",
+        "short" => "Shorter",
+        "letters" => "Only the letters",
+        "word" => "Only the word",
+        other => other,
+    };
+    response.on_hover_text(tip).clicked()
 }
 
 /// A path in which the new name stands out: what is before it, its folders,

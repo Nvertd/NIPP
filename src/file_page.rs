@@ -97,7 +97,7 @@ impl Purge {
         match self {
             Purge::All => true,
             Purge::Marked(doomed) => doomed.fits(&photo.marks),
-            Purge::Jpegs | Purge::Raws => !photo.is_jpeg && photo.files.jpeg.is_some(),
+            Purge::Jpegs | Purge::Raws => photo.is_raw() && photo.files.jpeg.is_some(),
             Purge::Strays => false,
         }
     }
@@ -142,7 +142,7 @@ struct MadeFor {
     numbers: [u64; 6],
     clash: Option<Clash>,
     plan: Plan,
-    swap: Option<&'static str>,
+    swap: Option<crate::develop::Swap>,
 }
 
 /// The Copy or the Move page.
@@ -292,7 +292,7 @@ impl FilePage {
             None => self.sent.first().map(|id| (*id, &all[*id], 0)),
         };
         let stamp = version.wrapping_mul(1_000_003) ^ (self.off_version << 20) ^ self.sent.len() as u64;
-        let stamp = stamp ^ (self.once.swap.is_some() as u64) << 50;
+        let stamp = stamp ^ self.once.swap.map_or(0, |s| s as u64 + 1) << 50;
         About { photos, sample, once: self.once, stamp, made: self.made }
     }
 }
@@ -334,7 +334,7 @@ impl App {
     pub fn send_to(&mut self, op: Op, mut photos: Vec<usize>) {
         if op == Op::Convert {
             let all = photos.len();
-            photos.retain(|i| !self.cull.photos[*i].is_jpeg);
+            photos.retain(|i| self.cull.photos[*i].is_raw());
             if photos.is_empty() {
                 return self.toast(if all == 1 { "This is not a RAW photo" } else { "None of these are RAW photos" });
             }
@@ -492,7 +492,7 @@ impl App {
         }
         page.shelves.get_or_insert_with(|| Shelves::start(ctx)).update();
         let out = &self.settings.more.out;
-        page.once.swap = (page.op == Op::Convert).then(|| out.colors.swap.in_names());
+        page.once.swap = (page.op == Op::Convert).then_some(out.colors.swap);
         let look = match page.op {
             Op::Convert => out.converting.look,
             Op::Export => out.export.look,

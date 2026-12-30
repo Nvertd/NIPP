@@ -65,12 +65,13 @@ impl App {
         let has = |i: &usize| {
             let photo = &self.cull.photos[*i];
             Has {
-                bits: if photo.is_jpeg { 8 } else { 14 },
-                is_raw: !photo.is_jpeg,
+                bits: if photo.is_raw() { 14 } else { photo.meta.bits.unwrap_or(8) as u8 },
+                is_raw: photo.is_raw(),
                 long_edge: photo.meta.width.max(photo.meta.height),
                 colors: match photo.meta.color_space {
                     Some(2) => Space::AdobeRgb.width(),
-                    _ if !photo.is_jpeg => Space::ProPhoto.width(),
+                    Some(0xffff) if photo.form.is_finished() => Space::ProPhoto.width(),
+                    _ if photo.is_raw() => Space::ProPhoto.width(),
                     _ => Space::Srgb.width(),
                 },
             }

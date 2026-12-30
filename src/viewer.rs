@@ -86,6 +86,8 @@ pub struct Viewer {
     held: Option<Pos2>,
     /// The part of the screen it was pressed in, if there are several.
     held_in: usize,
+    /// Where something else lies on the photo that can be dragged.
+    pub covered: Option<Rect>,
     shown: Option<(usize, Instant)>,
     view: Option<View>,
 }
@@ -235,7 +237,7 @@ impl Viewer {
             }
         } else if pressed && response.contains_pointer() && self.zoom.is_none() {
             // beside the photo there is nothing to magnify
-            if let Some(pointer) = pointer.filter(|at| fitted.contains(*at)) {
+            if let Some(pointer) = pointer.filter(|at| fitted.contains(*at) && !self.covered.is_some_and(|c| c.contains(*at))) {
                 self.zoom = zoomed(None, pointer, magnify);
                 (self.held, self.held_in) = (Some(pointer), pane);
             }

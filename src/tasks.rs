@@ -1046,7 +1046,7 @@ impl Work<'_> {
         }
         let bytes = std::fs::read(&photo.main).map_err(words)?;
         let now = crate::photo::read_again(photo, 0.0);
-        let made = develop::make(bytes, now.is_jpeg, &now.meta, &now.marks, recipe, threads)?;
+        let made = develop::make(bytes, now.form, &now.name, &now.meta, &now.marks, recipe, threads)?;
         let folder = to.parent().ok_or("It is not known where the file goes")?;
         std::fs::create_dir_all(folder).map_err(words)?;
         // half a file never has the final name

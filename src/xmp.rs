@@ -17,6 +17,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
+use crate::develop::Swap;
 use crate::marks::{Flag, Marks, Tag, same_keyword};
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -416,6 +417,159 @@ fn apply(packet: &Packet, set: &[(Field, Option<Vec<String>>)]) -> String {
     out
 }
 
+// ---- what NIPP did
+
+/// NIPP's own fields, and the standard ones for a file's history.
+const NIPP: &str = "https://github.com/nvertd/nipp/xmp/1.0/";
+const MEDIA: &str = "http://ns.adobe.com/xap/1.0/mm/";
+const EVENT: &str = "http://ns.adobe.com/xap/1.0/sType/ResourceEvent#";
+
+/// How NIPP made a file, as the file says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Made {
+    pub swap: Option<Swap>,
+    /// How the white balance was chosen, and its factors for red, green and blue.
+    pub balance: String,
+    pub factors: Option<[f32; 3]>,
+    /// The name of the photo it was made from.
+    pub original: String,
+    pub version: String,
+    /// NIPP's lines in the history.
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Step {
+    pub when: String,
+    pub program: String,
+    pub what: String,
+}
+
+const FACTORS: [&str; 3] = ["WhiteBalanceRed", "WhiteBalanceGreen", "WhiteBalanceBlue"];
+
+/// Adds what NIPP did to a packet that NIPP wrote, or to a new one.
+pub fn with_made(packet: Option<Vec<u8>>, made: &Made) -> Vec<u8> {
+    let text = packet.and_then(|p| String::from_utf8(p).ok()).unwrap_or_else(|| EMPTY.to_owned());
+    let mut own = String::new();
+    let mut add = |prefix: &str, name: &str, value: &str, space: &str| {
+        if !value.is_empty() {
+            let value = quick_xml::escape::escape(value);
+            own.push_str(&format!("\n{space}<{prefix}:{name}>{value}</{prefix}:{name}>"));
+        }
+    };
+    add("nipp", "ChannelSwap", made.swap.map_or("", Swap::code), "   ");
+    add("nipp", "WhiteBalance", &made.balance, "   ");
+    for (name, factor) in FACTORS.iter().zip(made.factors.into_iter().flatten()) {
+        add("nipp", name, &format!("{factor:.4}"), "   ");
+    }
+    add("nipp", "OriginalFileName", &made.original, "   ");
+    add("nipp", "Version", &made.version, "   ");
+    if !made.steps.is_empty() {
+        own.push_str("\n   <xmpMM:History>\n    <rdf:Seq>");
+        for step in &made.steps {
+            own.push_str("\n     <rdf:li rdf:parseType=\"Resource\">");
+            let parts = [("action", "converted"), ("when", &step.when), ("softwareAgent", &step.program)];
+            for (name, value) in parts.into_iter().chain([("parameters", step.what.as_str())]) {
+                let value = quick_xml::escape::escape(value);
+                own.push_str(&format!("\n      <stEvt:{name}>{value}</stEvt:{name}>"));
+            }
+            own.push_str("\n     </rdf:li>");
+        }
+        own.push_str("\n    </rdf:Seq>\n   </xmpMM:History>");
+    }
+    let spaces = [("rdf", RDF), ("nipp", NIPP), ("xmpMM", MEDIA), ("stEvt", EVENT)];
+    let spaces: String = spaces.iter().map(|(prefix, uri)| format!("\n    xmlns:{prefix}=\"{uri}\"")).collect();
+    let part = format!("<rdf:Description rdf:about=\"\"{spaces}>{own}\n  </rdf:Description>\n ");
+    let Some(end) = text.rfind("</rdf:RDF>") else { return text.into_bytes() };
+    let (before, after) = text.split_at(end);
+    format!("{before} {part}{after}").into_bytes()
+}
+
+/// What NIPP noted in a file, also after another program wrote it anew.
+pub fn read_made(packet: &[u8]) -> Option<Made> {
+    let text = text_of(packet).ok()?;
+    if !text.contains(NIPP) {
+        return None;
+    }
+    let mut reader = NsReader::from_str(text);
+    let mut made = Made::default();
+    let mut factors = [None; 3];
+    // what the text belongs to
+    let mut open: Option<(bool, String)> = None;
+    let mut value = String::new();
+    let mut in_history = false;
+    let mut set = |made: &mut Made, is_own: bool, name: &str, value: &str| {
+        let value = value.trim();
+        if is_own {
+            match name {
+                "ChannelSwap" => made.swap = Swap::from_code(value),
+                "WhiteBalance" => made.balance = value.to_owned(),
+                "OriginalFileName" => made.original = value.to_owned(),
+                "Version" => made.version = value.to_owned(),
+                _ => {
+                    if let Some(i) = FACTORS.iter().position(|f| *f == name) {
+                        factors[i] = value.parse::<f32>().ok().filter(|v| v.is_finite());
+                    }
+                }
+            }
+        } else if let Some(step) = made.steps.last_mut() {
+            match name {
+                "when" => step.when = value.to_owned(),
+                "softwareAgent" => step.program = value.to_owned(),
+                "parameters" => step.what = value.to_owned(),
+                _ => {}
+            }
+        }
+    };
+    let bound = |namespace: &ResolveResult, uri: &str| *namespace == ResolveResult::Bound(Namespace(uri.as_bytes()));
+    loop {
+        let (namespace, event) = reader.read_resolved_event().ok()?;
+        let (is_own, is_event) = (bound(&namespace, NIPP), bound(&namespace, EVENT));
+        match &event {
+            Event::Start(e) | Event::Empty(e) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let is_empty = matches!(event, Event::Empty(_));
+                if bound(&namespace, MEDIA) && name == "History" {
+                    in_history = !is_empty;
+                } else if in_history && bound(&namespace, RDF) && name == "li" {
+                    made.steps.push(Step::default());
+                }
+                for attribute in e.attributes().flatten() {
+                    let (namespace, name) = reader.resolver().resolve_attribute(attribute.key);
+                    let (is_own, is_event) = (bound(&namespace, NIPP), bound(&namespace, EVENT) && in_history);
+                    if is_own || is_event {
+                        let raw = String::from_utf8_lossy(&attribute.value).into_owned();
+                        let value = quick_xml::escape::unescape(&raw).ok()?;
+                        set(&mut made, is_own, &String::from_utf8_lossy(name.as_ref()), &value);
+                    }
+                }
+                value.clear();
+                open = ((is_own || is_event && in_history) && !is_empty).then_some((is_own, name));
+            }
+            Event::Text(t) => value.push_str(&t.decode().ok()?),
+            Event::CData(t) => value.push_str(&t.decode().ok()?),
+            Event::GeneralRef(r) => match r.resolve_char_ref().ok()? {
+                Some(c) => value.push(c),
+                None => value.push_str(quick_xml::escape::resolve_predefined_entity(&r.decode().ok()?)?),
+            },
+            Event::End(e) => {
+                if let Some((is_own, name)) = open.take() {
+                    set(&mut made, is_own, &name, &value);
+                } else if e.local_name().as_ref() == b"History" {
+                    in_history = false;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    made.steps.retain(|s| s.program.starts_with("NIPP"));
+    if let [Some(r), Some(g), Some(b)] = factors {
+        made.factors = Some([r, g, b]);
+    }
+    (made != Made::default()).then_some(made)
+}
+
 /// A start tag without its end, minus some attributes and plus some prefixes.
 fn rebuild_tag(tag: &str, drop: &[&str], declare: &[(&str, &str)]) -> String {
     let inner = tag.trim_start_matches('<').trim_end_matches('>').trim_end_matches('/').trim_end();
@@ -442,6 +596,43 @@ mod tests {
     use super::*;
 
     const NOW: &str = "2026-12-27T10:00:00Z";
+
+    #[test]
+    fn what_was_done_comes_back() {
+        let step = |what: &str| Step { when: NOW.into(), program: "NIPP 1.0.0 Alpha 21.1".into(), what: what.into() };
+        let made = Made {
+            swap: Some(Swap::Forward),
+            balance: "Manual".into(),
+            factors: Some([1.25, 1.0, 0.5]),
+            original: "A & B <1>.ARW".into(),
+            version: "1.0.0 Alpha 21.1".into(),
+            steps: vec![step("Rotate R→G→B→R"), step("two")],
+        };
+        let alone = with_made(None, &made);
+        assert_eq!(read_made(&alone), Some(made.clone()));
+        assert_eq!(read(&alone).unwrap(), Marks::default());
+        // together with marks, also when they change later
+        let marked = marks(Some(Flag::Keep), 4, None, &["x"]);
+        let text = update(None, &Marks::default(), &marked, NOW).unwrap().unwrap().0;
+        let both = with_made(Some(text.into_bytes()), &made);
+        assert_eq!((read(&both).unwrap(), read_made(&both)), (marked.clone(), Some(made.clone())));
+        let less = marks(None, 1, None, &[]);
+        let (text, now) = update(Some(&both), &marked, &less, NOW).unwrap().unwrap();
+        assert_eq!((now, read_made(text.as_bytes())), (less, Some(made)));
+        assert_eq!(read_made(LIGHTROOM_FILE.as_bytes()), None);
+    }
+
+    #[test]
+    fn what_was_done_is_found_as_other_programs_write_it() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about="" xmlns:n="https://github.com/nvertd/nipp/xmp/1.0/" n:ChannelSwap="GB_Swapped"
+             xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" xmlns:e="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">
+             <xmpMM:History><rdf:Seq><rdf:li e:action="saved" e:softwareAgent="Other"/>
+             <rdf:li e:softwareAgent="NIPP 1" e:when="now"/></rdf:Seq></xmpMM:History>
+            </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let made = read_made(packet.as_bytes()).unwrap();
+        assert_eq!((made.swap, made.steps.len(), made.steps[0].when.as_str()), (Some(Swap::GreenBlue), 1, "now"));
+    }
 
     fn marks(flag: Option<Flag>, stars: u8, tag: Option<Tag>, keywords: &[&str]) -> Marks {
         Marks { flag, stars, tag, keywords: keywords.iter().map(|k| k.to_string()).collect() }

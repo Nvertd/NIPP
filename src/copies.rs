@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::exif;
-use crate::files::{file_name, is_jpeg};
+use crate::files::{Form, file_name, is_jpeg};
 use crate::log;
 use crate::photo::Photo;
 use crate::system;
@@ -432,8 +432,7 @@ fn find(
             break;
         }
         let path = entry.path();
-        let kind = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        if !(kind == "arw" || is_jpeg(path)) || originals.contains(path) {
+        if Form::of(path).is_none() || originals.contains(path) {
             continue;
         }
         let Ok(about) = entry.metadata() else { continue };

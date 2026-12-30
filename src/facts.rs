@@ -120,7 +120,7 @@ pub fn orientation(photo: &Photo) -> &'static str {
 }
 
 pub fn format(photo: &Photo) -> &'static str {
-    if photo.is_jpeg { "JPEG" } else { "ARW" }
+    photo.form.name()
 }
 
 pub fn or_unknown(text: &str) -> &str {

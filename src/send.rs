@@ -44,19 +44,29 @@ impl App {
         self.popup(Pop::SendTo, &button, RectAlign::BOTTOM_START, width, |app, ui| app.send_menu(ui, chosen));
     }
 
+    /// Selects every photo that shows.
+    pub fn select_all(&mut self) {
+        let all = self.cull.order.clone();
+        self.cull.select_all_of(&all);
+    }
+
     fn send_menu(&mut self, ui: &mut Ui, chosen: usize) {
         if chosen == 0 {
             ui.spacing_mut().item_spacing.y = 4.0;
             theme::title(ui, "Select photos to send first");
             let shown = self.cull.order.len();
-            let key = self.settings.keys.label(Action::SelectAll);
-            let that = if self.cull.filters.is_on() { " that the filters show" } else { "" };
-            let text = match (shown, key.is_empty()) {
-                (0, _) => "The filters show no photos.".to_owned(),
-                (_, true) => "Click a photo, or drag a box around several.".to_owned(),
-                _ => format!("Click a photo, or drag a box around several. {key} selects all {shown}{that}."),
-            };
-            theme::caption(ui, text);
+            if shown == 0 {
+                theme::caption(ui, "The filters show no photos.");
+                return;
+            }
+            theme::caption(ui, "Click a photo, or drag a box around several.");
+            ui.add_space(4.0);
+            let that = if self.cull.filters.is_on() { "All that the filters show" } else { "" };
+            let text = format!("Select all {shown}");
+            let button = Btn::new(&text).look(Look::Primary).height(34.0).width(ui.available_width()).tip(that);
+            if button.show(ui).clicked() {
+                self.select_all();
+            }
             return;
         }
         ui.spacing_mut().item_spacing.y = 2.0;

@@ -11,13 +11,12 @@ Get the `.exe` from [Releases](https://github.com/Nvertd/NIPP/releases). It need
 ## What it does
 
 - **Home** finds memory cards and drives, shows their photos on a timeline, and tells how many were copied and where to.
-- **Photos** marks photos with keep, reject, stars, colors and keywords, groups bursts and exposure brackets, and filters them. Marks go into standard XMP: into an `.xmp` file beside RAW photos, and inside JPEGs.
+- **Photos** marks photos with keep, reject, stars, colors and keywords, groups bursts and exposure brackets, and filters them. Marks go into standard XMP: inside JPEGs, and into an `.xmp` file beside all other photos.
 - **File Operations** renames, copies, moves and deletes. Copies can be read back and compared with the originals. Names and folders are built from tokens such as the date or the camera.
-
-- **UV/IR Convert** develops RAW photos from infrared, ultraviolet and full-spectrum cameras, with white balance and swapped color channels, and shows before and after.
+- **UV/IR Convert** develops RAW photos from infrared, ultraviolet and full-spectrum cameras, with white balance and swapped color channels, and shows before and after. The new files note what was done to them.
 - **Export** writes TIFF, PSD, PNG, JPEG and WebP, with color space, size and sharpening to choose.
 
-It was made for the raw files (ARW) of the Sony A7R II and A7R VI, and for JPEGs. Other cameras are untested.
+It was made for the raw files (ARW) of the Sony A7R II and A7R VI, and opens JPEG, TIFF, PNG, PSD and WebP too. Other cameras are untested.
 
 ## Build it yourself
 
@@ -31,4 +30,4 @@ Windows builds use the `x86_64-pc-windows-gnu` target. LibRaw and libwebp are in
 
 ## Parts made by others
 
-The font is Red Hat Display (SIL Open Font License, see `assets/RedHatDisplay-LICENSE.txt`). `libraries/regex-lite` is a copy of the regex-lite crate (MIT or Apache 2.0), and `libraries/jpeg-encoder` is a changed copy of the jpeg-encoder crate (licenses beside it). [LibRaw](https://www.libraw.org) opens the RAW photos and [libwebp](https://chromium.googlesource.com/webm/libwebp) writes WebP; their licenses are in `libraries/native/licenses`.
+The font is Red Hat Display (SIL Open Font License, see `assets/RedHatDisplay-LICENSE.txt`). `libraries/regex-lite` is a copy of the regex-lite crate (MIT or Apache 2.0), and `libraries/jpeg-encoder` is a changed copy of the jpeg-encoder crate (licenses beside it). [LibRaw](https://www.libraw.org) opens the RAW photos and [libwebp](https://chromium.googlesource.com/webm/libwebp) opens and writes WebP; their licenses are in `libraries/native/licenses`.

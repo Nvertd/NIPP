@@ -4,7 +4,7 @@
 
 pub const VERSION: &str = "1.0.0";
 /// Empty for a release.
-pub const STAGE: &str = "Alpha 21";
+pub const STAGE: &str = "Alpha 21.1";
 
 pub struct Entry {
     pub date: &'static str,
@@ -21,6 +21,16 @@ const fn alpha(stage: &'static str, text: &'static str) -> Entry {
 
 /// Newest first. Versions before Alpha 15 were a clickable mockup.
 pub const ENTRIES: &[Entry] = &[
+    Entry {
+        date: "Dec 30, 2026",
+        version: "1.0.0",
+        stage: "Alpha 21.1",
+        kind: "Feature",
+        text: "TIFF, PNG, PSD and WebP photos can be opened. Converted files note what was done to them, so Channel swap \
+               has a value for them in Rename, Copy, Move and Export too, and it comes in four lengths. The aperture \
+               has a cursive f, the button for jobs has a thin line that shows how far a job is, and Send to can \
+               select all photos. Dragging the line between before and after no longer magnifies",
+    },
     Entry {
         date: "Dec 30, 2026",
         version: "1.0.0",

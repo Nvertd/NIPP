@@ -306,8 +306,8 @@ impl App {
                 };
                 format!("{}{cards}{twins}{skipped}", count(folders.len(), "folder"))
             }
-            Folder::Open if self.settings.subfolders => format!("No ARW or JPEG photos in this folder{skipped}"),
-            Folder::Open => format!("No ARW or JPEG photos here. Subfolders is off{skipped}"),
+            Folder::Open if self.settings.subfolders => format!("No photos NIPP can open in this folder{skipped}"),
+            Folder::Open => format!("No photos NIPP can open here. Subfolders is off{skipped}"),
         }
     }
 
@@ -514,7 +514,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let all = |app: &App| app.cull.live().collect();
-            let has_raw = ready && self.cull.live().any(|i| !self.cull.photos[i].is_jpeg);
+            let has_raw = ready && self.cull.live().any(|i| self.cull.photos[i].is_raw());
             if tool(ui, width, Icon::Swap, "UV/IR Convert", "Swap color channels, RAW only", has_raw) {
                 self.send_to(Op::Convert, all(self));
             }

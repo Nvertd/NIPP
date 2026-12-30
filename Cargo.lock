@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "nipp"
-version = "1.0.0-alpha.21"
+version = "1.0.0-alpha.21.1"
 dependencies = [
  "eframe",
  "egui",
@@ -1627,6 +1627,7 @@ dependencies = [
  "image",
  "jpeg-encoder",
  "kurbo",
+ "png",
  "pollster",
  "quick-xml 0.39.4",
  "regex-lite",

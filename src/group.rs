@@ -398,7 +398,7 @@ mod tests {
         Photo {
             files: PhotoFiles { main: "x.ARW".into(), jpeg: None },
             name: "x.ARW".into(),
-            is_jpeg: false,
+            form: crate::files::Form::Raw,
             bytes: 0,
             main_bytes: 0,
             meta: Arc::new(meta),

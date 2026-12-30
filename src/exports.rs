@@ -50,10 +50,19 @@ pub struct Exports {
     /// Kept names with the channel swap, and their place among the others.
     /// Older versions can't read those.
     pub names: Vec<(usize, NamePreset)>,
+    /// The same for the settings of Copy and Move, and for their presets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_name: Option<Vec<Piece>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub move_name: Option<Vec<Piece>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copy_presets: Vec<(usize, PagePreset)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub move_presets: Vec<(usize, PagePreset)>,
 }
 
-pub fn has_swap(preset: &NamePreset) -> bool {
-    preset.pieces.iter().any(|p| matches!(p, Piece::Token(chip) if chip.token == Token::Swap))
+pub fn has_swap(pieces: &[Piece]) -> bool {
+    pieces.iter().any(|p| matches!(p, Piece::Token(chip) if chip.token == Token::Swap))
 }
 
 impl Default for Exports {
@@ -84,6 +93,10 @@ impl Default for Exports {
             at_once: 0,
             strip: 130.0,
             names: Vec::new(),
+            copy_name: None,
+            move_name: None,
+            copy_presets: Vec::new(),
+            move_presets: Vec::new(),
         }
     }
 }

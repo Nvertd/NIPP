@@ -19,6 +19,52 @@ use crate::log;
 use crate::marks::Marks;
 use crate::xmp;
 
+/// The kinds of photos NIPP opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    Raw,
+    Jpeg,
+    Tiff,
+    Png,
+    Psd,
+    WebP,
+}
+
+impl Form {
+    /// By the ending of its name.
+    pub fn of(path: &Path) -> Option<Form> {
+        const ALL: [(&str, Form); 9] = [
+            ("arw", Form::Raw),
+            ("jpg", Form::Jpeg),
+            ("jpeg", Form::Jpeg),
+            ("tif", Form::Tiff),
+            ("tiff", Form::Tiff),
+            ("png", Form::Png),
+            ("psd", Form::Psd),
+            ("psb", Form::Psd),
+            ("webp", Form::WebP),
+        ];
+        let ending = path.extension()?;
+        ALL.iter().find(|(name, _)| ending.eq_ignore_ascii_case(name)).map(|(_, form)| *form)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::Raw => "ARW",
+            Form::Jpeg => "JPEG",
+            Form::Tiff => "TIFF",
+            Form::Png => "PNG",
+            Form::Psd => "PSD",
+            Form::WebP => "WebP",
+        }
+    }
+
+    /// Whether it is a finished picture without a small one in it.
+    pub fn is_finished(self) -> bool {
+        !matches!(self, Form::Raw | Form::Jpeg)
+    }
+}
+
 /// The files a photo consists of.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PhotoFiles {
@@ -28,10 +74,10 @@ pub struct PhotoFiles {
 }
 
 pub fn is_jpeg(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+    Form::of(path) == Some(Form::Jpeg)
 }
 
-/// The `.xmp` file of a raw. Lightroom and Capture One use the same name.
+/// The `.xmp` file of a photo that isn't a JPEG. Lightroom and Capture One use the same name.
 pub fn sidecar(raw: &Path) -> PathBuf {
     let (lower, upper) = (raw.with_extension("xmp"), raw.with_extension("XMP"));
     if !lower.exists() && upper.exists() { upper } else { lower }
@@ -134,7 +180,7 @@ fn save(files: &PhotoFiles, from: &Marks, to: &Marks) -> Result<(), String> {
             (photo.clone(), save_in_jpeg(&photo, from, to))
         } else {
             let path = sidecar(&photo);
-            let result = save_sidecar(&path, from, to);
+            let result = save_sidecar(&photo, &path, from, to);
             (path, result)
         };
         match result {
@@ -150,12 +196,21 @@ fn save(files: &PhotoFiles, from: &Marks, to: &Marks) -> Result<(), String> {
 }
 
 /// Returns whether the file had to be changed.
-fn save_sidecar(path: &Path, from: &Marks, to: &Marks) -> Result<bool, String> {
+fn save_sidecar(photo: &Path, path: &Path, from: &Marks, to: &Marks) -> Result<bool, String> {
     let old = match fs::read(path) {
         Ok(old) => Some(old),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
     };
+    // a new file has to repeat the marks that are inside the photo, because
+    // from then on it is the one that counts
+    let inside = match old {
+        None if Form::of(photo).is_some_and(Form::is_finished) => {
+            xmp::update(None, &Marks::default(), from, &now())?.map(|(text, _)| text.into_bytes())
+        }
+        _ => None,
+    };
+    let old = old.or(inside);
     let Some((text, _)) = xmp::update(old.as_deref(), from, to, &now())? else { return Ok(false) };
     replace(path, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(true)
@@ -441,7 +496,8 @@ fn move_files(files: &PhotoFiles, stem: &str) -> Result<PhotoFiles, String> {
 }
 
 fn shares_sidecar(raw: &Path) -> bool {
-    const RAWS: [&str; 10] = ["arw", "dng", "cr2", "cr3", "nef", "raf", "rw2", "orf", "tif", "tiff"];
+    const RAWS: [&str; 14] =
+        ["arw", "dng", "cr2", "cr3", "nef", "raf", "rw2", "orf", "tif", "tiff", "png", "psd", "psb", "webp"];
     let own = raw.extension().unwrap_or_default().to_ascii_lowercase();
     RAWS.iter().filter(|e| own != **e).any(|e| raw.with_extension(e).exists())
 }
@@ -463,6 +519,23 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn marks_inside_a_finished_picture_go_on_in_its_xmp_file() {
+        let dir = folder("finished");
+        let files = PhotoFiles { main: dir.join("a.tif"), jpeg: None };
+        fs::write(&files.main, b"x").unwrap();
+        let read = || xmp::read(&fs::read(dir.join("a.xmp")).unwrap()).unwrap();
+        // four stars are inside, and a color comes to it
+        let inside = Marks { stars: 4, ..Marks::default() };
+        let more = Marks { tag: Some(Tag::from_urgency(1).unwrap()), ..inside.clone() };
+        save(&files, &inside, &more).unwrap();
+        assert_eq!(read(), more);
+        fs::remove_file(dir.join("a.xmp")).unwrap();
+        save(&files, &inside, &Marks::default()).unwrap();
+        assert_eq!(read(), Marks::default());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Notes what happened, and stops after so many photos were begun.

@@ -23,7 +23,9 @@ use egui::{Color32, Context, CornerRadius, Painter, Rect, TextureFilter, Texture
 use image::{GenericImageView, RgbImage};
 
 use crate::exif::{Embedded, Meta};
+use crate::files::Form;
 use crate::log;
+use crate::opened;
 use crate::photo::Photo;
 use crate::picture::{self, Levels};
 use crate::sensor;
@@ -258,7 +260,7 @@ impl Loader {
     /// be kept.
     pub fn read_ahead<'a>(&mut self, photos: impl Iterator<Item = (usize, &'a Photo)>, urgency: u8) {
         let mut bytes = 0;
-        for (id, photo) in photos {
+        for (id, photo) in photos.filter(|(_, photo)| !photo.form.is_finished()) {
             let len = photo.meta.picture_for(SCREEN).map_or(0, |p| p.len as usize);
             bytes += len;
             if bytes > MAX_UNOPENED_BYTES / 4 * 3 {
@@ -514,6 +516,19 @@ fn work(shared: &Shared, tell: &Sender<(Key, Loaded)>, ctx: &Context) {
 fn load(job: &Job, shared: &Shared, cancel: &AtomicBool) -> Loaded {
     let meta = &*job.meta;
     let upright = |img: RgbImage| picture::upright(img, meta.orientation);
+    let form = Form::of(&job.path).filter(|f| f.is_finished());
+    if let Some(form) = form {
+        // there is no preview in it
+        let open = |edge| opened::picture(&job.path, form, meta.orientation, edge, 4, cancel);
+        return timed(job, shared, || {
+            Ok(match job.key.1 {
+                Size::Unopened => Levels(Vec::new()),
+                Size::Small => Levels(vec![picture::fit_within(&open(SMALL)?, SMALL)]),
+                Size::Screen => Levels::new(picture::fit_within(&open(2400)?, 2400)),
+                Size::Full => Levels::new(open(u32::MAX)?),
+            })
+        });
+    }
     match job.key.1 {
         Size::Unopened => preview(job, shared, cancel).map(|_| Levels(Vec::new())),
         Size::Small => {

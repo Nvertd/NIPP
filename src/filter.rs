@@ -555,7 +555,7 @@ pub mod tests {
         Photo {
             files: PhotoFiles { main: name.into(), jpeg: None },
             name: name.into(),
-            is_jpeg: name.ends_with("JPG"),
+            form: crate::files::Form::of(std::path::Path::new(name)).unwrap(),
             bytes: 85_000_000,
             main_bytes: 85_000_000,
             meta: Arc::new(meta),

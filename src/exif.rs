@@ -7,6 +7,10 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use crate::files::Form;
+use crate::opened;
+use crate::xmp::Made;
+
 /// How much of the start of a file is read at once. In ARW files this covers
 /// all camera data and the very small picture, so one short read is enough.
 const HEAD: usize = 64 * 1024;
@@ -105,6 +109,10 @@ pub struct Meta {
     /// Smallest first.
     pub embedded: Vec<Embedded>,
     pub sensor: Option<Sensor>,
+    /// Bits for each color, if the photo is a finished picture.
+    pub bits: Option<u16>,
+    /// What NIPP did to make this file.
+    pub made: Option<Made>,
     /// The XMP packet in the file.
     pub xmp: Option<Vec<u8>>,
 }
@@ -132,6 +140,7 @@ impl Meta {
 /// A file of which the start is kept in memory.
 pub struct Source {
     file: File,
+    form: Option<Form>,
     head: Vec<u8>,
     pub len: u64,
 }
@@ -142,7 +151,7 @@ impl Source {
         let len = file.metadata()?.len();
         let mut head = Vec::with_capacity(HEAD.min(len as usize));
         (&mut file).take(HEAD as u64).read_to_end(&mut head)?;
-        Ok(Source { file, head, len })
+        Ok(Source { file, form: Form::of(path), head, len })
     }
 
     /// Keeps more of the start of the file, up to `LONG_HEAD`.
@@ -259,12 +268,14 @@ impl Tiff<'_> {
     }
 }
 
-/// Reads a photo's data. A file that is not an ARW or JPEG is an error; data
+/// Reads a photo's data. A file of another kind is an error; data
 /// that is missing or damaged is just left out.
 pub fn read(source: &mut Source) -> Result<Meta, String> {
     let mut meta = Meta { orientation: 1, ..Meta::default() };
     let start = source.read(0, 4).map_err(|e| e.to_string())?;
-    if start.starts_with(&[0xff, 0xd8]) {
+    if let Some(form) = source.form.filter(|f| f.is_finished()) {
+        read_finished(source, form, &mut meta)?;
+    } else if start.starts_with(&[0xff, 0xd8]) {
         read_jpeg(source, &mut meta);
     } else if start == *b"II*\0" || start == *b"MM\0*" {
         read_tiff(source, 0, true, &mut meta);
@@ -278,6 +289,22 @@ pub fn read(source: &mut Source) -> Result<Meta, String> {
     meta.embedded.sort_by_key(|e| (e.width, e.len));
     meta.lens = meta.lens.trim_matches('-').trim().to_owned();
     Ok(meta)
+}
+
+/// A TIFF, PNG, PSD or WebP file.
+fn read_finished(source: &mut Source, form: Form, meta: &mut Meta) -> Result<(), String> {
+    let head = opened::head(&mut std::io::BufReader::new(&source.file), form)?;
+    if let Some(at) = head.exif {
+        read_tiff(source, at, false, meta);
+    }
+    if form == Form::Psd {
+        meta.orientation = 1; // the picture in it is upright, whatever the rest says
+    }
+    // small pictures in it can be older than the picture itself
+    meta.embedded.clear();
+    (meta.width, meta.height, meta.bits) = (head.width, head.height, Some(head.bits));
+    meta.xmp = head.xmp.or(meta.xmp.take());
+    Ok(())
 }
 
 /// One part of a JPEG before the picture itself.

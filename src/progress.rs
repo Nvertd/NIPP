@@ -573,12 +573,20 @@ const HEADER: f32 = 145.0;
 const WIDE: f32 = 900.0;
 
 impl App {
-    /// The button at the top right, with a dot while something runs.
+    /// The button at the top right, with a thin line under it that shows how
+    /// far the running job is.
     pub fn jobs_button(&mut self, ui: &mut Ui) {
         let button = theme::icon_button(ui, Icon::Jobs, "Jobs and history");
-        if self.jobs.tasks.running().is_some() {
-            let at = button.rect.right_top() + vec2(-7.0, 7.0);
-            ui.painter().circle_filled(at, 4.5, palette(ui.ctx()).pick);
+        if let Some(job) = self.jobs.tasks.running() {
+            let p = palette(ui.ctx());
+            let live = job.live();
+            let color = if job.is_paused() || live.lost.is_some() { p.muted } else { p.pick };
+            let line = button.rect.shrink2(vec2(4.0, 0.0));
+            let line = Rect::from_min_max(pos2(line.left(), line.bottom() - 1.0), pos2(line.right(), line.bottom() + 2.0));
+            ui.painter().rect_filled(line, 2, p.line);
+            let done = line.with_max_x(line.left() + line.width() * live.share().clamp(0.0, 1.0));
+            ui.painter().rect_filled(done, 2, color);
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         if button.clicked() {
             self.pop = None;

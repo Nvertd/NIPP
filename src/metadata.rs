@@ -3,6 +3,8 @@
 
 use crate::color::Space;
 use crate::exif;
+use crate::files::Form;
+use crate::opened;
 
 /// One entry of a TIFF directory, little endian.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,13 +98,16 @@ impl Tiff<'_> {
 }
 
 impl Data {
-    /// Reads the camera data of an ARW or JPEG file.
-    pub fn read(file: &[u8]) -> Data {
+    /// Reads the camera data of a file.
+    pub fn read(file: &[u8], form: Form) -> Data {
         let block = if file.starts_with(&[0xff, 0xd8]) {
             exif::segments(file)
                 .iter()
                 .find(|s| s.marker == 0xe1 && s.body(file).starts_with(b"Exif\0\0"))
                 .map_or(&[][..], |s| &s.body(file)[6..])
+        } else if form.is_finished() {
+            let head = opened::head(&mut std::io::Cursor::new(file), form).ok();
+            head.and_then(|h| file.get(h.exif? as usize..)).unwrap_or_default()
         } else {
             file
         };
@@ -206,7 +211,7 @@ mod tests {
             xmp: None,
         };
         let block = data.block((600, 400), Space::Srgb);
-        let mut back = Data::read(&block);
+        let mut back = Data::read(&block, Form::Raw);
         assert_eq!(back.main, data.main);
         assert_eq!(back.gps, data.gps);
         // the size and color space are new, and not taken over
@@ -220,8 +225,8 @@ mod tests {
 
     #[test]
     fn damaged_data_is_left_out() {
-        assert_eq!(Data::read(b"II*\0\xff\xff\xff\xff"), Data::default());
-        assert_eq!(Data::read(&[]), Data::default());
-        assert_eq!(Data::read(b"\xff\xd8\xff"), Data::default());
+        assert_eq!(Data::read(b"II*\0\xff\xff\xff\xff", Form::Raw), Data::default());
+        assert_eq!(Data::read(&[], Form::Raw), Data::default());
+        assert_eq!(Data::read(b"\xff\xd8\xff", Form::Raw), Data::default());
     }
 }
