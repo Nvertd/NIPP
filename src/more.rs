@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::exports::{Exports, has_swap};
 use crate::filter::{Attr, Filters};
 use crate::keys::Keys;
 use crate::log;
@@ -62,6 +63,9 @@ pub struct More {
     pub tokens_hidden: bool,
     /// Width of the left side of File Operations.
     pub file_left: f32,
+    /// Export and UV/IR Convert, which have a file of their own.
+    #[serde(skip)]
+    pub out: Exports,
 }
 
 /// A name with its folders, kept under a name.
@@ -109,6 +113,7 @@ impl Default for More {
             tokens_folded: Vec::new(),
             tokens_hidden: false,
             file_left: FILE_LEFT,
+            out: Exports::default(),
         }
     }
 }
@@ -169,11 +174,23 @@ impl More {
         let more = serde_json::from_str::<More>(&text);
         let mut more = more.inspect_err(|e| log::write(&format!("ERROR more.json can't be read: {e}"))).ok()?;
         more.film_thumb = if more.film_thumb.is_finite() { more.film_thumb.clamp(FILM.0, FILM.1) } else { 160.0 };
+        more.out = Exports::load();
+        for (at, name) in std::mem::take(&mut more.out.names) {
+            let names = more.name_presets.get_or_insert_default();
+            names.insert(at.min(names.len()), name);
+        }
         Some(more)
     }
 
     pub fn save(&self) {
-        let text = serde_json::to_string_pretty(self).expect("these are plain values");
+        let (mut more, mut out) = (self.clone(), self.out.clone());
+        if let Some(names) = &mut more.name_presets {
+            let odd = names.iter().enumerate().filter(|(_, p)| has_swap(p));
+            out.names = odd.map(|(i, p)| (i, p.clone())).collect();
+            names.retain(|p| !has_swap(p));
+        }
+        out.save();
+        let text = serde_json::to_string_pretty(&more).expect("these are plain values");
         if let Err(e) = fs::write(Self::path(), text) {
             log::write(&format!("ERROR saving more.json: {e}"));
         }

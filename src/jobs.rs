@@ -74,7 +74,7 @@ impl Jobs {
 
     /// Whether photos may change their place just now.
     pub fn is_changing_files(&self) -> bool {
-        self.tasks.running().is_some_and(|j| j.op != Op::Copy)
+        self.tasks.running().is_some_and(|j| j.op != Op::Copy && !j.op.is_making())
     }
 }
 
@@ -187,6 +187,8 @@ impl App {
             is_quick: false,
             items: record.rest.clone(),
             to: record.to.clone(),
+            recipe: record.recipe,
+            at_once: record.at_once,
         });
     }
 
@@ -248,7 +250,7 @@ impl App {
         jobs.held.clear();
         jobs.moving.clear();
         jobs.leaving.clear();
-        for job in &all {
+        for job in all.iter().filter(|job| !job.op.is_making()) {
             let live = job.live();
             for (n, item) in job.items.iter().enumerate() {
                 let state = &live.record.lines[n].state;

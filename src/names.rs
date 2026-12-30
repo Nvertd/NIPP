@@ -25,6 +25,8 @@ pub enum Token {
     Subfolder,
     /// The folders between the opened one and the photo.
     Hierarchy,
+    /// Which channels UV/IR Convert swaps.
+    Swap,
     Folder,
     ParentFolder,
     Counter,
@@ -85,7 +87,7 @@ pub enum Token {
 /// All tokens, in the parts the window lists them in.
 pub const PARTS: [(&str, &[Token]); 10] = [
     ("Folders", &[Token::Subfolder, Token::Hierarchy, Token::Folder, Token::ParentFolder]),
-    ("Name", &[Token::Name, Token::NumberInName, Token::Format, Token::Card]),
+    ("Name", &[Token::Name, Token::NumberInName, Token::Format, Token::Card, Token::Swap]),
     ("Counter", &[Token::Counter, Token::Shot, Token::ShutterCount]),
     (
         "Date and time",
@@ -164,6 +166,7 @@ impl Token {
             Token::Card => "Card",
             Token::Subfolder => "Subfolder",
             Token::Hierarchy => "Hierarchy",
+            Token::Swap => "Channel swap",
             Token::Folder => "Folder",
             Token::ParentFolder => "Parent folder",
             Token::Counter => "Counter",
@@ -259,11 +262,13 @@ impl Token {
 pub struct Once {
     pub seed: u64,
     pub now: f64,
+    /// The channel swap, in UV/IR Convert.
+    pub swap: Option<&'static str>,
 }
 
 impl Once {
     pub fn new() -> Once {
-        Once { seed: new_seed(), now: now() }
+        Once { seed: new_seed(), now: now(), swap: None }
     }
 }
 
@@ -342,6 +347,7 @@ impl Chip {
                 Kind_::Folder => String::new(),
                 _ => volume_name(&photo.place.name).to_owned(),
             },
+            Token::Swap => once.swap.unwrap_or_default().to_owned(),
             Token::Hierarchy => {
                 let inside = photo.folder().strip_prefix(&photo.place.path).unwrap_or(Path::new(""));
                 let parts = inside.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
@@ -593,13 +599,13 @@ pub fn is_same(a: &[Piece], b: &[Piece]) -> bool {
 }
 
 /// Tokens that none of these photos has a value for.
-pub fn dead_tokens(pieces: &[Piece], photos: &[(usize, &Photo)]) -> Vec<Token> {
+pub fn dead_tokens(pieces: &[Piece], photos: &[(usize, &Photo)], once: Once) -> Vec<Token> {
     let mut dead = Vec::new();
     for piece in pieces {
         let Piece::Token(chip) = piece else { continue };
         let always = matches!(chip.token.kind(), Kind::Counter | Kind::Random | Kind::Dated(_))
             || matches!(chip.token, Token::Hierarchy | Token::Uuid);
-        let is_dead = || photos.iter().all(|(id, photo)| chip.value(*id, photo, 0, Once::default()).is_empty());
+        let is_dead = || photos.iter().all(|(id, photo)| chip.value(*id, photo, 0, once).is_empty());
         if !always && !photos.is_empty() && !dead.contains(&chip.token) && is_dead() {
             dead.push(chip.token);
         }
@@ -608,6 +614,9 @@ pub fn dead_tokens(pieces: &[Piece], photos: &[(usize, &Photo)]) -> Vec<Token> {
 }
 
 pub fn about_dead(dead: &[Token]) -> String {
+    if dead == [Token::Swap] {
+        return "Channel swap works only in UV/IR Convert".to_owned();
+    }
     let names: Vec<&str> = dead.iter().map(|t| t.name()).collect();
     if names.is_empty() { String::new() } else { format!("None of these photos has a value for {}", names.join(" or ")) }
 }
@@ -1024,7 +1033,7 @@ mod tests {
     fn rows(names: &[&str], pieces: &[Piece], search: &Search, letters: Letters) -> Vec<Row> {
         let photos: Vec<Photo> = names.iter().map(|n| photo(n, TIME, Marks::default())).collect();
         let list: Vec<(usize, &Photo)> = photos.iter().enumerate().collect();
-        let naming = Naming { pieces, search, letters, once: Once { seed: 7, now: 0.0 } };
+        let naming = Naming { pieces, search, letters, once: Once { seed: 7, ..Once::default() } };
         plan(&list, &HashSet::new(), &naming, &Taken::new()).0
     }
 
@@ -1223,15 +1232,15 @@ mod tests {
         let photos = [photo("a.ARW", TIME, Marks::default()), photo("b.ARW", TIME, Marks::default())];
         let list: Vec<(usize, &Photo)> = photos.iter().enumerate().collect();
         let pieces = [token(Token::Color), token(Token::Counter), token(Token::Hierarchy), token(Token::Rating)];
-        assert_eq!(dead_tokens(&pieces, &list), [Token::Color]);
+        assert_eq!(dead_tokens(&pieces, &list, Once::default()), [Token::Color]);
         assert_eq!(about_dead(&[Token::Color]), "None of these photos has a value for Color tag");
-        assert!(dead_tokens(&pieces, &[]).is_empty());
+        assert!(dead_tokens(&pieces, &[], Once::default()).is_empty());
     }
 
     #[test]
     fn examples_tell_formats_apart() {
         let p = photo("a.ARW", TIME, Marks::default());
-        let of = |token| examples(&Chip::new(token), 0, &p, Once { seed: 0, now: TIME });
+        let of = |token| examples(&Chip::new(token), 0, &p, Once { now: TIME, ..Once::default() });
         assert_eq!(of(Token::Date).1, "");
         // 13:21 and 1:21 differ, but HH and H look the same
         assert_eq!(of(Token::Hour).1, "Example: 9 am, 9 pm");

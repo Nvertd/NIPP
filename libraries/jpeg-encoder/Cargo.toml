@@ -1,0 +1,13 @@
+[package]
+name = "jpeg-encoder"
+version = "0.7.1"
+edition = "2024"
+license = "(MIT OR Apache-2.0) AND IJG"
+description = "JPEG encoder, by Volker Ströbel"
+repository = "https://github.com/vstroebel/jpeg-encoder"
+
+[features]
+default = ["std"]
+simd = ["std"]
+std = []
+benchmark = []

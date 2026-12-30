@@ -86,9 +86,15 @@ pub enum Icon {
     Save,
     Right,
     Back,
+    /// Two pictures side by side, and one with a line across.
+    Both,
+    Split,
+    /// The two ends of a handle to drag.
+    Ends,
+    Tip,
 }
 
-const ALL: [Icon; 78] = [
+const ALL: [Icon; 82] = [
     Icon::Check,
     Icon::Cross,
     Icon::Bracket,
@@ -167,6 +173,10 @@ const ALL: [Icon; 78] = [
     Icon::Save,
     Icon::Right,
     Icon::Back,
+    Icon::Both,
+    Icon::Split,
+    Icon::Ends,
+    Icon::Tip,
 ];
 
 enum Part {
@@ -306,6 +316,15 @@ impl Icon {
             Icon::Right => &[Path("M9 6l6 6-6 6")],
             Icon::Back => &[Path("M19 12H5M11 6l-6 6 6 6")],
             Icon::Export => &[Path("M12 15V3M7.500 7.500L12 3l4.500 4.500M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5")],
+            Icon::Both => &[Box(3.0, 5.0, 7.5, 14.0, 1.5), Box(13.5, 5.0, 7.5, 14.0, 1.5)],
+            Icon::Split => &[
+                Box(3.0, 5.0, 18.0, 14.0, 2.0),
+                Path("M12 2.5v19M8.5 10L6.5 12l2 2M15.5 10l2 2-2 2"),
+            ],
+            Icon::Ends => &[Path("M9 7l-5 5 5 5M15 7l5 5-5 5")],
+            Icon::Tip => &[Path(
+                "M9 17.5h6M10 21h4M12 3a6.2 6.2 0 0 0-3.6 11.2c.4.3.6.8.6 1.3v2h6v-2c0-.5.2-1 .6-1.3A6.2 6.2 0 0 0 12 3z",
+            )],
             Icon::Fit => &[
                 Box(3.0, 4.5, 18.0, 15.0, 2.0),
                 Box(6.5, 8.0, 4.5, 3.5, 0.0),

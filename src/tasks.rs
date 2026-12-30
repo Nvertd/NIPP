@@ -1,13 +1,13 @@
-//! Copying, moving, deleting and renaming photos, one job after the other.
+//! Copying, moving, deleting, renaming, exporting and converting photos, one
+//! job after the other.
 //!
 //! A thread works on the jobs in line and notes what comes of every photo.
 //! The app draws those notes at any time, and takes over the changes when it
 //! gets to it. So the work goes on while the window is minimized.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::copier::{self, Parcel, Watch};
+use crate::develop::{self, Recipe};
 use crate::files::{self, Move, PhotoFiles, Steps, file_name, is_shared, sidecar};
 use crate::log;
 use crate::system;
@@ -28,6 +29,9 @@ pub enum Op {
     Rename,
     /// Gives photos their old names back.
     Undo,
+    Export,
+    /// UV/IR Convert.
+    Convert,
 }
 
 impl Op {
@@ -38,6 +42,8 @@ impl Op {
             Op::Delete => "Delete",
             Op::Rename => "Rename",
             Op::Undo => "Undo rename",
+            Op::Export => "Export",
+            Op::Convert => "Convert",
         }
     }
 
@@ -48,6 +54,8 @@ impl Op {
             Op::Delete => "Deleting",
             Op::Rename => "Renaming",
             Op::Undo => "Taking back names",
+            Op::Export => "Exporting",
+            Op::Convert => "Converting",
         }
     }
 
@@ -57,11 +65,18 @@ impl Op {
             Op::Move => "Moved",
             Op::Delete => "Deleted",
             Op::Rename | Op::Undo => "Renamed",
+            Op::Export => "Exported",
+            Op::Convert => "Converted",
         }
     }
 
     pub fn is_copying(self) -> bool {
         matches!(self, Op::Copy | Op::Move)
+    }
+
+    /// Whether it makes new files from photos and only reads those.
+    pub fn is_making(self) -> bool {
+        matches!(self, Op::Export | Op::Convert)
     }
 }
 
@@ -85,7 +100,8 @@ pub struct Item {
     pub bytes: u64,
     /// When it was taken, in milliseconds, to know it again.
     pub time: i64,
-    /// For copying and moving: its new path at each place.
+    /// For copying and moving: its new path at each place. For exporting and
+    /// converting the file that gets made.
     pub to: Vec<PathBuf>,
     pub replace: bool,
     /// For renaming.
@@ -150,6 +166,9 @@ pub struct Record {
     pub steps: Vec<(String, i64, u64)>,
     /// What is left to do, if anything.
     pub rest: Vec<Item>,
+    /// How files are made, and how many at once.
+    pub recipe: Option<Recipe>,
+    pub at_once: usize,
 }
 
 impl Record {
@@ -274,7 +293,12 @@ impl Live {
         let took = (ms - at) as f32;
         let speed = work.saturating_sub(before) as f32 / twice / took * 1000.0;
         let share = 1.0 - (-took / SMOOTH).exp();
-        self.speed = if self.speed == 0.0 { speed } else { self.speed + (speed - self.speed) * share };
+        if self.record.op.is_making() {
+            // one photo takes seconds, so only their average tells something
+            self.speed = work as f32 / ms as f32 * 1000.0;
+        } else {
+            self.speed = if self.speed == 0.0 { speed } else { self.speed + (speed - self.speed) * share };
+        }
         let speeds = &mut self.record.speeds;
         speeds.push([ms as f32 / 1000.0, self.speed]);
         if speeds.len() > 3 * KEPT {
@@ -297,6 +321,9 @@ pub struct Job {
     /// Whether it was started without the File Operations page.
     pub is_quick: bool,
     pub items: Vec<Item>,
+    pub recipe: Option<Recipe>,
+    /// How many photos are worked on at once.
+    pub at_once: usize,
     /// The drives of the originals and the copies.
     pub drives: Vec<PathBuf>,
     pub live: Mutex<Live>,
@@ -357,6 +384,9 @@ pub struct Order {
     pub items: Vec<Item>,
     /// The folders photos go to, for show.
     pub to: Vec<PathBuf>,
+    /// For exporting and converting.
+    pub recipe: Option<Recipe>,
+    pub at_once: usize,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -494,10 +524,14 @@ impl Tasks {
     /// are copies of.
     pub fn reserved(&self) -> HashMap<String, PathBuf> {
         let mut found = HashMap::new();
-        for job in self.all().iter().filter(|j| j.op.is_copying()) {
+        for job in self.all().iter().filter(|j| j.op.is_copying() || j.op.is_making()) {
             let live = job.live();
             for (n, item) in job.items.iter().enumerate() {
                 if matches!(live.record.lines[n].state, State::Done | State::Failed(_)) {
+                    continue;
+                }
+                if job.op.is_making() {
+                    found.extend(item.to.iter().map(|to| (to.to_string_lossy().to_lowercase(), item.files.main.clone())));
                     continue;
                 }
                 for (_, to) in targets(item, &live.files[n]).into_iter().flat_map(|(from, to)| {
@@ -527,7 +561,7 @@ pub fn common(folders: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
 }
 
 fn new_job(number: u64, order: Order) -> Job {
-    let Order { op, check, for_good, is_quick, items, to } = order;
+    let Order { op, check, for_good, is_quick, items, to, recipe, at_once } = order;
     let folder = |p: &PathBuf| p.parent().unwrap_or(Path::new("")).to_owned();
     let line = |item: &Item| Line {
         name: item.name.clone(),
@@ -556,6 +590,8 @@ fn new_job(number: u64, order: Order) -> Job {
             to,
             bytes,
             lines: items.iter().map(line).collect(),
+            recipe,
+            at_once,
             ..Record::default()
         },
         ..Live::default()
@@ -567,6 +603,8 @@ fn new_job(number: u64, order: Order) -> Job {
         for_good,
         is_quick,
         items,
+        recipe,
+        at_once,
         drives,
         live: Mutex::new(live),
         is_paused: AtomicBool::new(false),
@@ -624,7 +662,7 @@ fn work(shared: &Shared) {
 /// Tells jobs in line where photos are after this one.
 fn follow(job: &Job, waiting: &VecDeque<Arc<Job>>) {
     let live = job.live();
-    if job.op == Op::Copy || waiting.is_empty() {
+    if job.op == Op::Copy || job.op.is_making() || waiting.is_empty() {
         return;
     }
     let now: HashMap<&Path, &PhotoFiles> =
@@ -652,6 +690,9 @@ fn run(shared: &Shared, job: &Job) {
         if !to.is_empty() {
             live.record.say(format!("To {to}"));
         }
+        if let Some(recipe) = &job.recipe {
+            live.record.say(recipe.in_words());
+        }
         if job.op.is_copying() {
             let text = if job.check { "Verify on: every copy is read back and compared" } else { "Verify off" };
             live.record.say(text);
@@ -665,11 +706,12 @@ fn run(shared: &Shared, job: &Job) {
         ));
         live.go();
     }
-    let work = Work { shared, job, cards: system::volumes(), last: RefCell::new(Instant::now()) };
+    let work = Work { shared, job, cards: system::volumes(), last: Mutex::new(Instant::now()) };
     match job.op {
         Op::Copy | Op::Move => work.copy(),
         Op::Delete => work.delete(),
         Op::Rename | Op::Undo => work.rename(),
+        Op::Export | Op::Convert => work.make(),
     }
 }
 
@@ -714,15 +756,12 @@ struct Work<'a> {
     /// The cards that were there at the start.
     cards: Vec<system::Volume>,
     /// When the app was last told to draw.
-    last: RefCell<Instant>,
+    last: Mutex<Instant>,
 }
-
-// `last` is only used by the thread that does the job
-unsafe impl Sync for Work<'_> {}
 
 impl Work<'_> {
     fn show(&self) {
-        let mut last = self.last.borrow_mut();
+        let mut last = lock(&self.last);
         if last.elapsed() > Duration::from_millis(60) {
             *last = Instant::now();
             self.shared.ctx.request_repaint();
@@ -941,6 +980,92 @@ impl Work<'_> {
             let news = result.is_ok().then_some(left);
             self.ended(n, result, news);
         }
+    }
+
+    // ---- making files
+
+    /// Makes a new file from each photo, several at once.
+    fn make(&self) {
+        let job = self.job;
+        let cores = thread::available_parallelism().map_or(4, |n| n.get());
+        let at_once = job.at_once.clamp(1, 64).min(job.items.len().max(1));
+        // each has some work that only one thread can do
+        let threads = (cores.div_ceil(at_once) + 1).min(cores);
+        let next = AtomicUsize::new(0);
+        // how often a drive was missing, so that all in work start over
+        let losses = Mutex::new(0);
+        thread::scope(|scope| {
+            for _ in 0..at_once {
+                scope.spawn(|| {
+                    while self.may_go_on() {
+                        let n = next.fetch_add(1, Ordering::Relaxed);
+                        if n >= job.items.len() {
+                            return;
+                        }
+                        self.make_one(n, threads, &losses);
+                    }
+                });
+            }
+        });
+    }
+
+    fn make_one(&self, n: usize, threads: usize, losses: &Mutex<u32>) {
+        let photo = self.files(n);
+        self.wait_for_marks(&photo.main);
+        self.begun(n);
+        loop {
+            let before = *lock(losses);
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.make_file(n, &photo, threads)));
+            let made = made.unwrap_or_else(|_| Err("Something went wrong in NIPP, see its log file".to_owned()));
+            if made.is_err() && !self.job.is_stopped() {
+                let mut losses = lock(losses);
+                if *losses != before {
+                    continue;
+                }
+                if self.is_back(&Parcel::default()) {
+                    *losses += 1;
+                    if !self.job.is_stopped() {
+                        self.job.live().set(n, State::Working);
+                        continue;
+                    }
+                }
+            }
+            let result = made.map(|bytes| self.job.live().record.lines[n].files[0].bytes = bytes);
+            return self.ended(n, result, None);
+        }
+    }
+
+    /// Returns the size of the new file.
+    fn make_file(&self, n: usize, photo: &PhotoFiles, threads: usize) -> Result<u64, String> {
+        let item = &self.job.items[n];
+        let recipe = self.job.recipe.as_ref().ok_or("It is not known how to make the file")?;
+        let to = item.to.first().ok_or("It is not known where the file goes")?;
+        let words = |e: std::io::Error| copier::in_words(&e);
+        if !item.replace && to.exists() {
+            return Err("A file with this name is there by now".to_owned());
+        }
+        let bytes = std::fs::read(&photo.main).map_err(words)?;
+        let now = crate::photo::read_again(photo, 0.0);
+        let made = develop::make(bytes, now.is_jpeg, &now.meta, &now.marks, recipe, threads)?;
+        let folder = to.parent().ok_or("It is not known where the file goes")?;
+        std::fs::create_dir_all(folder).map_err(words)?;
+        // half a file never has the final name
+        let part = to.with_file_name(format!("{}.nipp-tmp", file_name(to)));
+        let write = || {
+            let mut file = std::fs::File::create(&part)?;
+            std::io::Write::write_all(&mut file, &made)?;
+            file.sync_all()?;
+            drop(file);
+            if !item.replace && to.exists() {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            std::fs::rename(&part, to)
+        };
+        write().map_err(|e| {
+            _ = std::fs::remove_file(&part);
+            words(e)
+        })?;
+        Ok(made.len() as u64)
     }
 
     // ---- renaming

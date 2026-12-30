@@ -148,9 +148,12 @@ fn fonts() -> FontDefinitions {
         (bold(1.0).family, "red-hat-700", include_bytes!("../assets/RedHatDisplay-700.ttf")),
         (heavy(1.0).family, "red-hat-800", include_bytes!("../assets/RedHatDisplay-800.ttf")),
     ];
+    // Red Hat Display has no arrows, so a font of three signs brings them.
+    let arrows = FontData::from_static(include_bytes!("../assets/arrows.ttf"));
+    fonts.font_data.insert("arrows".to_owned(), Arc::new(arrows));
     for (family, name, data) in weights {
         fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(data)));
-        let mut chain = vec![name.to_owned()];
+        let mut chain = vec![name.to_owned(), "arrows".to_owned()];
         chain.extend(fallback.iter().cloned());
         fonts.families.insert(family, chain);
     }
@@ -562,6 +565,76 @@ pub fn dropdown_or<T: Copy + PartialEq>(
     picked
 }
 
+/// A line of a list that explains itself.
+pub struct Entry<T> {
+    pub value: T,
+    pub name: &'static str,
+    pub note: &'static str,
+    /// Stands above it, for the first of a kind.
+    pub head: &'static str,
+    /// Why it can't be picked, if it can't.
+    pub off: &'static str,
+}
+
+/// A choice from a list with an explanation of each. With `below` it stands
+/// under the name, else at the right.
+pub fn list_choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    value: T,
+    entries: &[Entry<T>],
+    size: Vec2,
+    below: bool,
+) -> Option<T> {
+    let p = palette(ui.ctx());
+    let name = entries.iter().find(|e| e.value == value).map_or("", |e| e.name);
+    let (rect, button) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if button.hovered() { p.raised } else { p.background };
+    ui.painter().rect(rect, 9, fill, Stroke::new(1.0, p.line), StrokeKind::Inside);
+    let text = fit_text(ui.painter(), name, regular(13.0), p.text, size.x - 40.0);
+    ui.painter().galley(rect.left_center() + vec2(10.0, -text.size().y / 2.0), text, p.text);
+    let arrow = Rect::from_center_size(rect.right_center() - vec2(17.0, 0.0), Vec2::splat(13.0));
+    Icon::Down.paint(ui.painter(), arrow, p.muted);
+    focus_ring(ui, &button, rect, 9);
+    button.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, id));
+    let mut picked = None;
+    egui::Popup::menu(&button).gap(4.0).width(size.x.max(300.0)).frame(popup_frame(ui.ctx(), 6)).show(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        for entry in entries {
+            if !entry.head.is_empty() {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+                let at = rect.left_center() + vec2(9.0, 1.0);
+                ui.painter().text(at, Align2::LEFT_CENTER, entry.head, bold(12.0), p.muted);
+            }
+            let is_off = !entry.off.is_empty();
+            let height = if below { 42.0 } else { 29.0 };
+            let sense = if is_off { Sense::hover() } else { Sense::click() };
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
+            let is_now = entry.value == value;
+            if is_now || (response.hovered() && !is_off) {
+                ui.painter().rect_filled(rect, 7, if is_now { p.line } else { p.raised });
+            }
+            let fade = if is_off { 0.45 } else { 1.0 };
+            let y = if below { rect.top() + 13.0 } else { rect.center().y };
+            let color = p.text.gamma_multiply(fade);
+            ui.painter().text(pos2(rect.left() + 9.0, y), Align2::LEFT_CENTER, entry.name, bold(13.0), color);
+            let note = if is_off { entry.off } else { entry.note };
+            let (at, align) = match below {
+                true => (pos2(rect.left() + 9.0, rect.top() + 30.0), Align2::LEFT_CENTER),
+                false => (pos2(rect.right() - 9.0, y), Align2::RIGHT_CENTER),
+            };
+            ui.painter().text(at, align, note, regular(12.5), p.muted.gamma_multiply(fade));
+            focus_ring(ui, &response, rect, 7);
+            response.widget_info(|| WidgetInfo::selected(Role::MenuItem, !is_off, is_now, entry.name));
+            if response.clicked() {
+                picked = (!is_now).then_some(entry.value);
+                ui.close();
+            }
+        }
+    });
+    picked
+}
+
 /// Choices in a row, one of them picked. Each is a value, its name or icon,
 /// and an explanation shown on hover. Fills `width` if given. Returns the new pick.
 pub fn segment<T: Copy + PartialEq>(
@@ -856,6 +929,13 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
 pub fn separator(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0, palette(ui.ctx()).line);
+}
+
+/// A line that divides more than `separator`.
+pub fn strong_separator(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.5), Sense::hover());
+    let p = palette(ui.ctx());
+    ui.painter().rect_filled(rect, 0, p.line.lerp_to_gamma(p.muted, 0.35));
 }
 
 /// A short upright line, between parts of a row.

@@ -17,6 +17,7 @@ use crate::photo::{self, Photo};
 use crate::places::{self, Drive, Kind};
 use crate::settings::Summary;
 use crate::system;
+use crate::tasks::Op;
 use crate::theme::{self, Btn, DARK_TEXT, LAMP, Look, bold, heavy, palette, regular};
 use crate::timeline::{self, Mark, Widths};
 
@@ -512,12 +513,17 @@ impl App {
         let width = (ui.available_width() - 16.0) / 3.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            const LATER: &str = "Comes in a later version";
-            tool(ui, width, Icon::Swap, "UV/IR Convert", LATER, false);
+            let all = |app: &App| app.cull.live().collect();
+            let has_raw = ready && self.cull.live().any(|i| !self.cull.photos[i].is_jpeg);
+            if tool(ui, width, Icon::Swap, "UV/IR Convert", "Swap color channels, RAW only", has_raw) {
+                self.send_to(Op::Convert, all(self));
+            }
             if tool(ui, width, Icon::Files, "File Operations", "Rename, copy, move or delete", ready) {
                 self.open_file_operations();
             }
-            tool(ui, width, Icon::Export, "Export", LATER, false);
+            if tool(ui, width, Icon::Export, "Export", "To another file format", ready) {
+                self.send_to(Op::Export, all(self));
+            }
         });
     }
 }

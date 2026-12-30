@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::facts::count;
+use crate::formats;
 use crate::files::{PhotoFiles, file_name, is_jpeg};
 use crate::names::{self, Letters, Once, Piece};
 use crate::photo::Photo;
@@ -26,17 +27,31 @@ pub struct Plan {
     pub letters: Letters,
     pub skip_copied: bool,
     pub check: bool,
+    /// How new files are made, when exporting and converting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<formats::Look>,
+    /// Whether new files go into the folder of their photo.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub beside: bool,
 }
 
 impl Default for Plan {
     fn default() -> Self {
         let name = names::presets().swap_remove(0).1;
-        Plan { to: vec![String::new()], name, letters: Letters::AsTheyAre, skip_copied: true, check: true }
+        Plan { to: vec![String::new()], name, letters: Letters::AsTheyAre, skip_copied: true, check: true, look: None, beside: false }
     }
 }
 
 impl Plan {
     pub fn is_same(&self, other: &Plan) -> bool {
+        if self.look.is_some() {
+            let to = |p: &Plan| p.to.first().map(|t| t.trim().to_owned()).unwrap_or_default();
+            return self.look == other.look
+                && self.beside == other.beside
+                && (self.beside || to(self) == to(other))
+                && names::is_same(&self.name, &other.name)
+                && self.letters == other.letters;
+        }
         let to = |p: &Plan| p.to.iter().map(|t| t.trim().to_owned()).collect::<Vec<_>>();
         to(self) == to(other)
             && names::is_same(&self.name, &other.name)
@@ -45,6 +60,14 @@ impl Plan {
 
     pub fn in_words(&self) -> String {
         let to: Vec<&str> = self.to.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
+        if let Some(look) = &self.look {
+            let mut words = vec![look.in_words()];
+            words.extend(look.resize.then(|| format!("{} px", look.edge)));
+            words.push(look.used_space().name().to_owned());
+            words.push(if self.beside { "same folder".to_owned() } else { to.first().unwrap_or(&"no folder").to_string() });
+            words.push(names::in_words(&self.name));
+            return words.join(", ");
+        }
         let mut words = vec![if to.is_empty() { "No folder".to_owned() } else { to.join(" and ") }];
         if !self.check {
             words.push("copies not verified".to_owned());
@@ -218,8 +241,23 @@ fn is_same_file(size: u64, time: i64, file: &File) -> bool {
 /// `plan` without looking anything up twice: `shelves` remember.
 pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) -> Going {
     let mut going = Going::default();
-    let typed = if is_move { &plan.to[..plan.to.len().min(1)] } else { &plan.to[..] };
+    let made = plan.look.map(|look| look.format.ending().to_owned());
+    // new files beside their photos: one place for each open folder
+    let mut homes: Vec<PathBuf> = Vec::new();
+    if plan.beside {
+        for id in given.sent {
+            let home = &given.photos[*id].place.path;
+            if !homes.contains(home) {
+                homes.push(home.clone());
+            }
+        }
+    }
+    let one = is_move || made.is_some();
+    let typed = if one { &plan.to[..plan.to.len().min(1)] } else { &plan.to[..] };
     going.places = typed.iter().map(|to| folder(to)).collect();
+    if plan.beside {
+        going.places = homes.iter().cloned().map(Ok).collect();
+    }
     if going.places.is_empty() {
         going.places.push(folder(""));
     }
@@ -227,7 +265,7 @@ pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) ->
     let has_all = places.len() == going.places.len();
     let on: Vec<(usize, &Photo)> =
         given.sent.iter().filter(|i| !given.off.contains(i)).map(|i| (*i, &given.photos[*i])).collect();
-    let dead = names::about_dead(&names::dead_tokens(&plan.name, &on));
+    let dead = names::about_dead(&names::dead_tokens(&plan.name, &on, given.once));
 
     let mut used: HashSet<String> = HashSet::new();
     let (mut n, mut bad, mut first_bad) = (0, 0, String::new());
@@ -237,6 +275,10 @@ pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) ->
         going.waits |= here.is_none();
         let mut row =
             Row { photo: *id, endings: endings(&photo.files, here.as_deref()), ..Row::default() };
+        if let Some(ending) = &made {
+            row.endings = vec![ending.clone()];
+        }
+        let home = homes.iter().position(|h| *h == photo.place.path).unwrap_or(0);
         if given.off.contains(id) {
             row.stem = names::stem(&photo.name).to_owned();
             row.out = Some(Out::Off);
@@ -247,7 +289,15 @@ pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) ->
         n += 1;
         row.stem = target.stem;
         going.short += target.is_short as usize;
-        let folders: Vec<PathBuf> = places.iter().map(|place| join(place, &target.folders)).collect();
+        let folders: Vec<PathBuf> = match plan.beside {
+            true => vec![join(photo.folder(), &target.folders)],
+            false => places.iter().map(|place| join(place, &target.folders)).collect(),
+        };
+        // with one place for each open folder, a photo only goes to its own
+        let at_home = |to: Vec<Option<PathBuf>>| match plan.beside {
+            true => (0..homes.len()).map(|n| if n == home { to[0].clone() } else { None }).collect(),
+            false => to,
+        };
         let too_long = folders.iter().map(|f| f.join(row.name()).to_string_lossy().chars().count()).max();
         let problem = target.problem.or_else(|| {
             let long = too_long.filter(|n| *n > LONGEST)?;
@@ -261,7 +311,7 @@ pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) ->
                 }
                 (row.why, row.asks) = (problem, true);
             }
-            row.to = if has_all { folders.into_iter().map(Some).collect() } else { Vec::new() };
+            row.to = if has_all { at_home(folders.into_iter().map(Some).collect()) } else { Vec::new() };
             going.rows.push(row);
             continue;
         }
@@ -282,9 +332,9 @@ pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) ->
             is_same_file(own.size, own.time, there)
         };
         let all = 0..folders.len();
-        let left: Vec<usize> = all.clone().filter(|f| !is_own(*f) && !is_queued(*f) && !is_same(*f)).collect();
+        let left: Vec<usize> = all.clone().filter(|f| made.is_some() || !is_own(*f) && !is_queued(*f) && !is_same(*f)).collect();
         let stays = all.clone().any(is_own);
-        let copied = if plan.skip_copied && !stays { (given.copy_of)(photo) } else { None };
+        let copied = if made.is_none() && plan.skip_copied && !stays { (given.copy_of)(photo) } else { None };
         if let Some(to) = copied {
             let folder = to.parent().unwrap_or(&to).display().to_string();
             (row.out, row.why) = (Some(Out::CopiedBefore), format!("Already copied to {folder}"));
@@ -344,7 +394,7 @@ pub fn plan(plan: &Plan, given: &Given, is_move: bool, shelves: &mut Shelves) ->
                 used.extend(row.endings.iter().map(|e| path(*f, &row.stem, e)));
             }
         }
-        row.to = folders.iter().enumerate().map(|(f, folder)| left.contains(&f).then(|| folder.clone())).collect();
+        row.to = at_home(folders.iter().enumerate().map(|(f, folder)| left.contains(&f).then(|| folder.clone())).collect());
         going.rows.push(row);
     }
 
@@ -479,6 +529,44 @@ mod tests {
         desk.off.insert(0);
         let going = desk.go(&["pc"], &name());
         assert_eq!((going.rows[0].out, going.rows.iter().filter(|r| r.goes()).count()), (Some(Out::Off), 2));
+    }
+
+    #[test]
+    fn new_files_go_beside_their_photo() {
+        let mut desk = Desk::new("made");
+        desk.put("card/100/B.tif", "older");
+        let photos = &desk.photos;
+        let paths = photos.iter().enumerate();
+        let open: HashMap<String, usize> = paths.map(|(i, p)| (key(&p.files.main), i)).collect();
+        let look = formats::Look { format: formats::Format::Tiff, ..Default::default() };
+        let mut wish = Plan { look: Some(look), beside: true, name: name(), ..Plan::default() };
+        let mut go = |wish: &Plan, clash| {
+            loop {
+                let given = Given {
+                    photos,
+                    sent: &[0, 1],
+                    open: &open,
+                    off: &desk.off,
+                    clash,
+                    once: Once::default(),
+                    reserved: &desk.reserved,
+                    copy_of: &|_| None,
+                };
+                let going = plan(wish, &given, false, &mut desk.shelves);
+                if !going.waits {
+                    return going;
+                }
+                desk.shelves.wait();
+            }
+        };
+        let going = go(&wish, None);
+        assert_eq!(going.error, "");
+        assert_eq!(going.rows[0].paths(), [desk.dir.join("card/100/A.tif")]);
+        assert!(!going.rows[0].clash && going.rows[1].asks && !going.is_own);
+        assert_eq!(go(&wish, Some(Clash::Number)).rows[1].name(), "B_1.tif");
+        assert!(go(&wish, Some(Clash::Replace)).rows[1].replaces);
+        (wish.beside, wish.to) = (false, vec![desk.dir.join("out").display().to_string()]);
+        assert_eq!(go(&wish, None).rows[1].paths(), [desk.dir.join("out/B.tif")]);
     }
 
     #[test]

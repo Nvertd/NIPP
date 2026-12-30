@@ -1390,6 +1390,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+
+[[package]]
 name = "js-sys"
 version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1615,11 +1619,13 @@ dependencies = [
 
 [[package]]
 name = "nipp"
-version = "1.0.0-alpha.20.1"
+version = "1.0.0-alpha.21"
 dependencies = [
  "eframe",
  "egui",
+ "flate2",
  "image",
+ "jpeg-encoder",
  "kurbo",
  "pollster",
  "quick-xml 0.39.4",

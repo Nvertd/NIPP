@@ -48,11 +48,16 @@ pub struct About<'a> {
     pub once: Once,
     /// Changes when the photos do.
     pub stamp: u64,
+    /// The ending of new files, if photos don't keep theirs.
+    pub made: Option<&'static str>,
 }
 
 impl About<'_> {
     /// The ending the photo in the example gets, with its dot.
     pub fn ending(&self) -> String {
+        if let Some(made) = self.made {
+            return made.to_owned();
+        }
         let of = |photo: &Photo| photo.name[names::stem(&photo.name).len()..].to_owned();
         self.sample.map(|(_, photo, _)| of(photo)).unwrap_or_default()
     }
@@ -87,7 +92,7 @@ impl NameEditor {
     /// The field with the button that empties it. Returns whether it changed.
     pub fn show_field(&mut self, ui: &mut Ui, about: &About, name: &str, hint: &str, is_bad: bool) -> bool {
         let p = palette(ui.ctx());
-        self.field.dead = names::dead_tokens(&self.field.pieces(), about.photos);
+        self.field.dead = names::dead_tokens(&self.field.pieces(), about.photos, about.once);
         self.field.ending = about.ending();
         let top = ui.cursor().min;
         let width = ui.available_width();
@@ -183,7 +188,7 @@ impl NameEditor {
         if self.dead_for != Some(about.stamp) {
             self.dead_for = Some(about.stamp);
             let chips = names::PARTS.iter().flat_map(|(_, tokens)| *tokens).map(|t| Piece::Token(Chip::new(*t)));
-            self.dead = names::dead_tokens(&chips.collect::<Vec<_>>(), about.photos).into_iter().collect();
+            self.dead = names::dead_tokens(&chips.collect::<Vec<_>>(), about.photos, about.once).into_iter().collect();
         }
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         ui.painter().rect_stroke(rect, 11, Stroke::new(1.0, p.line), StrokeKind::Inside);
@@ -456,7 +461,7 @@ fn preset_row(ui: &mut Ui, i: usize, preset: &NamePreset, about: &About, is_on: 
         ui.painter().rect_filled(rect, 0, p.raised);
     }
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, if is_on { p.accent } else { p.line }));
-    let dead = names::dead_tokens(&preset.pieces, about.photos);
+    let dead = names::dead_tokens(&preset.pieces, about.photos, about.once);
     let example = about.sample.map(|(id, photo, n)| {
         let target = names::target(&preset.pieces, preset.letters, id, photo, n, about.once);
         let all = target.folders.iter().map(String::as_str).chain([target.stem.as_str()]);

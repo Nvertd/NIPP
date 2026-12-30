@@ -19,7 +19,7 @@ use crate::going::{self, Clash, Given, Going, Out, Plan};
 use crate::icons::Icon;
 use crate::loader::Size;
 use crate::log;
-use crate::more::{FILE_LEFT, PagePreset};
+use crate::more::{FILE_LEFT, More, PagePreset};
 use crate::name_editor::{self, About, NameEditor, undo_line};
 use crate::name_field::NameField;
 use crate::names::{self, Letters, Once, Piece};
@@ -142,6 +142,7 @@ struct MadeFor {
     numbers: [u64; 6],
     clash: Option<Clash>,
     plan: Plan,
+    swap: Option<&'static str>,
 }
 
 /// The Copy or the Move page.
@@ -169,11 +170,19 @@ pub struct FilePage {
     pub off: HashSet<usize>,
     pub off_version: u64,
     pub once: Once,
+    /// The ending of new files, when exporting and converting.
+    made: Option<&'static str>,
     pub rename: Rename,
     pub purge: Purge,
     typed: Words,
     copy: Side,
     moving: Side,
+    exporting: Side,
+    converting: Side,
+    /// The settings of UV/IR Convert before its window was opened.
+    pub window: Option<Plan>,
+    /// Whether "Done" was clicked there.
+    is_done: bool,
     shelves: Option<Shelves>,
     picker: Option<(usize, Receiver<Option<PathBuf>>)>,
     naming: Option<Naming>,
@@ -201,11 +210,16 @@ impl Default for FilePage {
             off: HashSet::new(),
             off_version: 0,
             once: Once::default(),
+            made: None,
             rename: Rename::default(),
             purge: Purge::All,
             typed: Words::default(),
             copy: Side::default(),
             moving: Side::default(),
+            exporting: Side::default(),
+            converting: Side::default(),
+            window: None,
+            is_done: false,
             shelves: None,
             picker: None,
             naming: None,
@@ -240,24 +254,46 @@ impl FilePage {
         self.sent = self.sent.iter().filter_map(now).collect();
         self.off = self.off.iter().filter_map(now).collect();
         self.off_version += 1;
-        for side in [&mut self.copy, &mut self.moving] {
+        for side in [&mut self.copy, &mut self.moving, &mut self.exporting, &mut self.converting] {
             side.trees.cur = side.trees.cur.as_ref().and_then(now);
         }
     }
 
     fn side(&mut self, op: Op) -> &mut Side {
-        if op == Op::Move { &mut self.moving } else { &mut self.copy }
+        match op {
+            Op::Move => &mut self.moving,
+            Op::Export => &mut self.exporting,
+            Op::Convert => &mut self.converting,
+            _ => &mut self.copy,
+        }
+    }
+
+    /// Where the photos of a page go, as far as that is known.
+    pub fn going_of(&mut self, op: Op) -> &Going {
+        &self.side(op).going
+    }
+
+    /// The photo that the examples are about.
+    pub fn set_sample(&mut self, op: Op, photo: Option<usize>) {
+        self.side(op).trees.cur = photo;
     }
 
     pub fn about<'a>(&self, photos: &'a [(usize, &'a Photo)], all: &'a [Photo], version: u64) -> About<'a> {
-        let cur = if self.op == Op::Move { self.moving.trees.cur } else { self.copy.trees.cur };
+        let side = match self.op {
+            Op::Move => &self.moving,
+            Op::Export => &self.exporting,
+            Op::Convert => &self.converting,
+            _ => &self.copy,
+        };
+        let cur = side.trees.cur;
         let cur = cur.and_then(|c| photos.iter().position(|(i, _)| *i == c)).unwrap_or(0);
         let sample = match photos.get(cur) {
             Some((id, photo)) => Some((*id, *photo, cur)),
             None => self.sent.first().map(|id| (*id, &all[*id], 0)),
         };
         let stamp = version.wrapping_mul(1_000_003) ^ (self.off_version << 20) ^ self.sent.len() as u64;
-        About { photos, sample, once: self.once, stamp }
+        let stamp = stamp ^ (self.once.swap.is_some() as u64) << 50;
+        About { photos, sample, once: self.once, stamp, made: self.made }
     }
 }
 
@@ -289,19 +325,29 @@ pub fn badge_on(ui: &Ui, places: &[Arc<Place>], photo: &Photo, thumb: Rect) {
 struct Note(String, egui::Color32);
 
 fn is_page(op: Op) -> bool {
-    matches!(op, Op::Copy | Op::Move)
+    matches!(op, Op::Copy | Op::Move | Op::Export | Op::Convert)
 }
 
 impl App {
     // ---- coming and going
 
-    pub fn send_to(&mut self, op: Op, photos: Vec<usize>) {
+    pub fn send_to(&mut self, op: Op, mut photos: Vec<usize>) {
+        if op == Op::Convert {
+            let all = photos.len();
+            photos.retain(|i| !self.cull.photos[*i].is_jpeg);
+            if photos.is_empty() {
+                return self.toast(if all == 1 { "This is not a RAW photo" } else { "None of these are RAW photos" });
+            }
+            self.convert.start(&photos, all - photos.len());
+        }
         let page = &mut self.file_page;
         page.off.clear();
         if page.sent != photos {
             page.sent = photos;
             page.copy.trees.forget();
             page.moving.trees.forget();
+            page.exporting.trees.forget();
+            page.converting.trees.forget();
         }
         page.off_version += 1;
         page.once = Once::new();
@@ -310,7 +356,7 @@ impl App {
         self.jobs.results.clear();
         self.cull_page.zoom = None;
         self.pop = None;
-        self.page = Page::Files;
+        self.page = if op == Op::Convert { Page::Convert } else { Page::Files };
         self.open_file_tab(op);
     }
 
@@ -322,7 +368,8 @@ impl App {
         page.rename.editor.start();
         self.jobs.results.remove(&op);
         self.pop = None;
-        if op != Op::Delete {
+        // older versions share that setting
+        if matches!(op, Op::Copy | Op::Move | Op::Rename) {
             self.settings.more.last_page = op;
         }
     }
@@ -347,7 +394,12 @@ impl App {
         let (line, _) = ui.allocate_exact_size(vec2(9.0, 28.0), Sense::hover());
         let p = palette(ui.ctx());
         ui.painter().vline(line.center().x, line.y_range(), Stroke::new(1.0, p.line));
-        ui.label(RichText::new("File Operations").font(heavy(18.0)));
+        let title = match self.file_page.op {
+            Op::Convert => "UV/IR Convert",
+            Op::Export => "Export",
+            _ => "File Operations",
+        };
+        ui.label(RichText::new(title).font(heavy(18.0)));
         let folders: Vec<String> = self.places.iter().map(|p| p.path.display().to_string()).collect();
         let n = self.file_page.sent.iter().filter(|i| !self.cull.is_gone(**i)).count();
         let text = match n {
@@ -373,7 +425,9 @@ impl App {
         let left = left.shrink2(vec2(10.0, 9.0));
         let right = right.shrink2(vec2(10.0, 10.0));
 
-        let tabs = left.with_max_y(left.top() + theme::FIELD);
+        let is_export = op == Op::Export;
+        let tabs = left.with_max_y(left.top() + if is_export { 0.0 } else { theme::FIELD });
+        if !is_export {
         theme::area(ui, tabs, theme::row_layout(), |ui| {
             let names = [(Op::Rename, "Rename"), (Op::Copy, "Copy"), (Op::Move, "Move"), (Op::Delete, "Delete")];
             let choices = names.map(|(op, name)| (op, Label::Text(name), ""));
@@ -381,8 +435,9 @@ impl App {
                 self.open_file_tab(op);
             }
         });
+        }
         let op = self.file_page.op;
-        let body = left.with_min_y(tabs.bottom() + 10.0);
+        let body = left.with_min_y(tabs.bottom() + if is_export { 0.0 } else { 10.0 });
 
         let job = self.job_of(op);
         let result = self.jobs.results.get(&op).cloned();
@@ -404,7 +459,7 @@ impl App {
             self.job_list(ui, right, &job);
         } else {
             match op {
-                Op::Copy | Op::Move => self.going_page(ui, body, right, op),
+                Op::Copy | Op::Move | Op::Export => self.going_page(ui, body, right, op),
                 Op::Delete => self.purge_page(ui, body, right),
                 _ => {
                     self.rename_panel(ui, body);
@@ -421,12 +476,13 @@ impl App {
         match op {
             Op::Copy => format!("{:?}", more.copy),
             Op::Move => format!("{:?}", more.moving),
+            Op::Export => format!("{:?}", more.out.export),
             Op::Delete => format!("{:?}{}", page.purge, more.for_good),
             _ => String::new(),
         }
     }
 
-    fn prepare_files(&mut self, ctx: &egui::Context) {
+    pub fn prepare_files(&mut self, ctx: &egui::Context) {
         let gone: HashSet<usize> = self.file_page.sent.iter().copied().filter(|i| self.cull.is_gone(*i)).collect();
         let page = &mut self.file_page;
         if !gone.is_empty() {
@@ -435,12 +491,20 @@ impl App {
             page.off_version += 1;
         }
         page.shelves.get_or_insert_with(|| Shelves::start(ctx)).update();
+        let out = &self.settings.more.out;
+        page.once.swap = (page.op == Op::Convert).then(|| out.colors.swap.in_names());
+        let look = match page.op {
+            Op::Convert => out.converting.look,
+            Op::Export => out.export.look,
+            _ => None,
+        };
+        page.made = look.map(|look| look.format.ending());
         if let Some((place, picked)) = &page.picker {
             let place = *place;
             match picked.try_recv() {
                 Ok(folder) => {
                     page.picker = None;
-                    let to = if page.op == Op::Move { &mut self.settings.more.moving.to } else { &mut self.settings.more.copy.to };
+                    let to = &mut plan_of(&mut self.settings.more, page.op).to;
                     if let (Some(folder), Some(line)) = (folder, to.get_mut(place)) {
                         *line = folder.display().to_string();
                     }
@@ -458,7 +522,7 @@ impl App {
         }
     }
 
-    fn file_splitter(&mut self, ui: &mut Ui, rect: Rect, size: f32) {
+    pub fn file_splitter(&mut self, ui: &mut Ui, rect: Rect, size: f32) {
         let id = Id::unique("file splitter");
         let response = ui.interact(rect, id, Sense::click_and_drag());
         let p = palette(ui.ctx());
@@ -544,7 +608,7 @@ impl App {
             let text = if failed > 0 { "The other copies match their originals" } else { "Every copy matches its original" };
             notes.push(text.to_owned());
         }
-        if failed > 0 && job.op.is_copying() {
+        if failed > 0 && (job.op.is_copying() || job.op.is_making()) {
             notes.push("The originals of failed photos are untouched".to_owned());
         }
         if job.op.is_copying() && failed + left == 0 {
@@ -604,12 +668,17 @@ impl App {
     // ---- copying and moving
 
     /// Works out where each photo goes, if something changed since.
-    fn make_going(&mut self, op: Op) {
+    pub fn make_going(&mut self, op: Op) {
         let is_move = op == Op::Move;
-        let plan = if is_move { &self.settings.more.moving } else { &self.settings.more.copy };
+        let plan = &*plan_of(&mut self.settings.more, op);
         let page = &mut self.file_page;
         let Some(shelves) = &mut page.shelves else { return };
-        let side = if is_move { &mut page.moving } else { &mut page.copy };
+        let side = match op {
+            Op::Move => &mut page.moving,
+            Op::Export => &mut page.exporting,
+            Op::Convert => &mut page.converting,
+            _ => &mut page.copy,
+        };
         let numbers = [
             self.cull.version,
             self.stamp,
@@ -618,7 +687,7 @@ impl App {
             shelves.version,
             self.jobs.tasks.all().iter().map(|j| j.number).sum(),
         ];
-        let made_for = MadeFor { numbers, clash: side.clash, plan: plan.clone() };
+        let made_for = MadeFor { numbers, clash: side.clash, plan: plan.clone(), swap: page.once.swap };
         if side.made_for.as_ref() == Some(&made_for) {
             return;
         }
@@ -642,30 +711,43 @@ impl App {
             copy_of: &|photo| copies.copy_of(photo).map(Path::to_owned),
         };
         side.going = going::plan(plan, &given, is_move, shelves);
-        side.trees.build(&side.going, is_move, photos, &live, &self.places, &open, shelves);
+        side.trees.build(&side.going, is_move, op.is_making(), photos, &live, &self.places, &open, shelves);
         let roots: HashSet<PathBuf> = side.going.places.iter().flatten().map(|p| system::root(p)).collect();
         side.free = roots.into_iter().map(|root| (root.clone(), system::free_space(&root))).collect();
         side.made_for = Some(made_for);
     }
 
-    fn going_page(&mut self, ui: &mut Ui, left: Rect, right: Rect, op: Op) {
+    pub fn going_page(&mut self, ui: &mut Ui, left: Rect, right: Rect, op: Op) {
         self.make_going(op);
         let is_move = op == Op::Move;
         let mut side = std::mem::take(self.file_page.side(op));
         self.going_panel(ui, left, op, &side);
         let title = right.with_max_y(right.top() + 26.0);
         let n = self.file_page.sent.len();
-        page_title(ui, title, if is_move { "What moves where" } else { "What goes where" }, &count(n, "photo"));
+        let heading = match op {
+            Op::Move => "What moves where",
+            Op::Copy => "What goes where",
+            _ => "What gets written",
+        };
+        page_title(ui, title, heading, &count(n, "photo"));
         let body = right.with_min_y(title.bottom() + 8.0);
         let mut tools = Tools { photos: &self.cull.photos, loader: &mut self.loader, places: &self.places };
-        if side.trees.show(ui, body, is_move, &mut self.file_page.off, &mut tools) {
+        if op.is_making() {
+            side.trees.show_new(ui, body, &mut tools);
+        } else if side.trees.show(ui, body, is_move, &mut self.file_page.off, &mut tools) {
             self.file_page.off_version += 1;
         }
         *self.file_page.side(op) = side;
     }
 
-    fn plan(&mut self, op: Op) -> &mut Plan {
-        if op == Op::Move { &mut self.settings.more.moving } else { &mut self.settings.more.copy }
+    /// The page in the window of UV/IR Convert. Returns whether it is done.
+    pub fn going_in_window(&mut self, ui: &mut Ui, left: Rect, right: Rect, op: Op) -> bool {
+        self.going_page(ui, left, right, op);
+        std::mem::take(&mut self.file_page.is_done)
+    }
+
+    pub fn plan(&mut self, op: Op) -> &mut Plan {
+        plan_of(&mut self.settings.more, op)
     }
 
     /// Whether moving only gives the files another place on the same drive.
@@ -682,7 +764,10 @@ impl App {
 
         // the sum below: what goes, what stays out, and why nothing can start
         let goes: Vec<&going::Row> = going.rows.iter().filter(|r| r.goes()).collect();
-        let bytes: u64 = goes.iter().map(|r| self.cull.photos[r.photo].bytes).sum();
+        let bytes: u64 = match op.is_making() {
+            true => goes.iter().map(|r| self.guess(op, r.photo)).sum(),
+            false => goes.iter().map(|r| self.cull.photos[r.photo].bytes).sum(),
+        };
         let files: usize = goes.iter().map(|r| r.endings.len()).sum();
         let mut notes: Vec<Note> = Vec::new();
         let mut note = |on: bool, text: String, color| {
@@ -733,6 +818,9 @@ impl App {
                 ui.set_width(body.width());
                 ui.spacing_mut().item_spacing.y = 8.0;
                 self.preset_bar(ui, op);
+                if op.is_making() {
+                    return self.export_rows(ui, op, going);
+                }
                 ui.add_space(2.0);
                 theme::separator(ui);
                 ui.add_space(2.0);
@@ -768,7 +856,8 @@ impl App {
             });
         });
 
-        let sum = theme::layout_text(ui, format!("{}, {}", count(goes.len(), "photo"), facts::size(bytes)), bold(17.0));
+        let about = if op.is_making() { "about " } else { "" };
+        let sum = theme::layout_text(ui, format!("{}, {about}{}", count(goes.len(), "photo"), facts::size(bytes)), bold(17.0));
         ui.painter().galley(low.min, sum, p.text);
         let mut y = low.top() + 25.0;
         for (line, color) in notes {
@@ -778,15 +867,19 @@ impl App {
         }
         let button = low.with_min_y(low.bottom() - 40.0);
         let is_looking = going.waits && is_ok;
-        let ready = !goes.is_empty() && is_ok && !is_full && !going.waits;
+        let in_window = self.file_page.window.is_some();
+        let ready = in_window || !goes.is_empty() && is_ok && !is_full && !going.waits;
         let text = match () {
+            _ if in_window => "Done".to_owned(),
             _ if is_looking => "Looking at the folders ...".to_owned(),
             _ => format!("{} {}", op.name(), count(goes.len(), "photo")),
         };
         theme::area(ui, button, theme::row_layout(), |ui| {
             let go = Btn::new(&text).look(Look::Primary).height(40.0).width(button.width());
             if ui.add_enabled_ui(ready, |ui| go.show(ui).clicked()).inner {
-                if going.rows.iter().any(|r| r.asks) {
+                if in_window {
+                    self.file_page.is_done = true;
+                } else if going.rows.iter().any(|r| r.asks) {
                     self.dialog = Some(Dialog::Clash);
                 } else {
                     self.start_going(op, going);
@@ -795,13 +888,19 @@ impl App {
         });
     }
 
-    fn start_going(&mut self, op: Op, going: &Going) {
-        let item = |row: &going::Row| Item { to: row.paths(), replace: row.replaces, ..self.item(row.photo) };
+    pub fn start_going(&mut self, op: Op, going: &Going) {
+        let item = |row: &going::Row| {
+            let item = Item { to: row.paths(), replace: row.replaces, ..self.item(row.photo) };
+            // what new files are expected to have
+            let bytes = if op.is_making() { self.guess(op, row.photo) } else { item.bytes };
+            Item { bytes, ..item }
+        };
         let items: Vec<Item> = going.rows.iter().filter(|r| r.goes()).map(item).collect();
         let to = going.places.iter().flatten().cloned().collect();
-        let check = self.plan(op).check;
         self.file_page.side(op).clash = None;
-        self.start_job(Order { op, check, items, to, ..Order::default() });
+        let (recipe, at_once) = (self.recipe(op), self.at_once(op));
+        let check = recipe.is_none() && self.plan(op).check;
+        self.start_job(Order { op, check, items, to, recipe, at_once, ..Order::default() });
     }
 
     /// The folders to copy or move to.
@@ -847,7 +946,7 @@ impl App {
         }
     }
 
-    fn pick_place(&mut self, ctx: &egui::Context, op: Op, place: usize) {
+    pub fn pick_place(&mut self, ctx: &egui::Context, op: Op, place: usize) {
         if self.file_page.picker.is_some() {
             return;
         }
@@ -856,14 +955,14 @@ impl App {
     }
 
     /// Path and name with an example. A click opens the window to edit it.
-    fn path_box(&mut self, ui: &mut Ui, op: Op, going: &Going) {
+    pub fn path_box(&mut self, ui: &mut Ui, op: Op, going: &Going) {
         let p = palette(ui.ctx());
         theme::title(ui, "Path and name");
         let plan = self.plan(op).clone();
         let page = &self.file_page;
         let photos = on(&page.sent, &page.off, &self.cull.photos);
         let about = page.about(&photos, &self.cull.photos, self.cull.version);
-        let dead = names::dead_tokens(&plan.name, &photos);
+        let dead = names::dead_tokens(&plan.name, &photos, about.once);
         let top = ui.cursor().min;
         let width = ui.available_width();
         let back = ui.painter().add(egui::Shape::Noop);
@@ -883,7 +982,7 @@ impl App {
         theme::focus_ring(ui, &response, rect, 10);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Path and name"));
         if let Some(sample) = about.sample {
-            let words = sample_path(ui, &plan.name, plan.letters, &plan.to, sample, about.once, 13.0);
+            let words = sample_path(ui, &plan.name, plan.letters, &plan, sample, &about, 13.0);
             ui.label(words);
         }
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Click to change").clicked() {
@@ -898,20 +997,27 @@ impl App {
 
     fn page_presets(&mut self, op: Op) -> (&mut Vec<PagePreset>, &mut String, &mut Plan) {
         let more = &mut self.settings.more;
-        if op == Op::Move {
-            (&mut more.move_presets, &mut more.move_preset, &mut more.moving)
-        } else {
-            (&mut more.copy_presets, &mut more.copy_preset, &mut more.copy)
+        let out = &mut more.out;
+        match op {
+            Op::Move => (&mut more.move_presets, &mut more.move_preset, &mut more.moving),
+            Op::Export => (&mut out.presets, &mut out.export_preset, &mut out.export),
+            Op::Convert => (&mut out.presets, &mut out.convert_preset, &mut out.converting),
+            _ => (&mut more.copy_presets, &mut more.copy_preset, &mut more.copy),
         }
     }
 
-    fn preset_bar(&mut self, ui: &mut Ui, op: Op) {
+    pub fn preset_bar(&mut self, ui: &mut Ui, op: Op) {
         let p = palette(ui.ctx());
         let sent = on(&self.file_page.sent, &self.file_page.off, &self.cull.photos);
+        let once = self.file_page.once;
         let more = &self.settings.more;
-        let list = if op == Op::Move { &more.move_presets } else { &more.copy_presets };
+        let list = match op {
+            Op::Move => &more.move_presets,
+            Op::Export | Op::Convert => &more.out.presets,
+            _ => &more.copy_presets,
+        };
         let dead: Vec<String> =
-            list.iter().map(|x| names::about_dead(&names::dead_tokens(&x.plan.name, &sent))).collect();
+            list.iter().map(|x| names::about_dead(&names::dead_tokens(&x.plan.name, &sent, once))).collect();
         let keeping = self.file_page.keeping.is_some();
         let (presets, now, plan) = self.page_presets(op);
         let at = presets.iter().position(|x| x.name == *now);
@@ -1012,12 +1118,17 @@ impl App {
     pub fn presets_dialog(&mut self, ui: &mut Ui) -> bool {
         let p = palette(ui.ctx());
         let op = self.file_page.op;
-        let close = window_title(ui, &format!("Presets for {}", op.name()));
+        let close = window_title(ui, &if op.is_making() { "Presets for Export and UV/IR Convert".to_owned() } else { format!("Presets for {}", op.name()) });
         let sent = on(&self.file_page.sent, &self.file_page.off, &self.cull.photos);
+        let once = self.file_page.once;
         let more = &self.settings.more;
-        let list = if op == Op::Move { &more.move_presets } else { &more.copy_presets };
+        let list = match op {
+            Op::Move => &more.move_presets,
+            Op::Export | Op::Convert => &more.out.presets,
+            _ => &more.copy_presets,
+        };
         let dead: Vec<String> =
-            list.iter().map(|x| names::about_dead(&names::dead_tokens(&x.plan.name, &sent))).collect();
+            list.iter().map(|x| names::about_dead(&names::dead_tokens(&x.plan.name, &sent, once))).collect();
         let mut dragged = self.file_page.dragged;
         let mut gone = None;
         let (presets, now, plan) = self.page_presets(op);
@@ -1159,10 +1270,10 @@ impl App {
         let page = &self.file_page;
         let photos = on(&page.sent, &page.off, &self.cull.photos);
         let about = page.about(&photos, &self.cull.photos, self.cull.version);
-        let to = if op == Op::Move { &self.settings.more.moving.to } else { &self.settings.more.copy.to };
+        let plan = plan_of(&mut self.settings.more, op).clone();
         let pieces = naming.editor.field.pieces();
         let letters = naming.editor.letters;
-        let dead = names::about_dead(&names::dead_tokens(&pieces, &photos));
+        let dead = names::about_dead(&names::dead_tokens(&pieces, &photos, about.once));
         let problem = about.sample.and_then(|(id, photo, n)| {
             names::target(&pieces, letters, id, photo, n, about.once).problem
         });
@@ -1176,7 +1287,7 @@ impl App {
             let name = about.sample.map_or("", |(_, photo, _)| photo.name.as_str());
             caption(ui, format!("{name} goes to"));
             if let Some(sample) = about.sample {
-                ui.label(sample_path(ui, &pieces, letters, to, sample, about.once, 15.0));
+                ui.label(sample_path(ui, &pieces, letters, &plan, sample, &about, 15.0));
             }
             if let Some(problem) = &problem {
                 let text = format!("{}.", problem.trim_end_matches('.'));
@@ -1247,7 +1358,12 @@ impl App {
         let going = &side.going;
         let taken: Vec<&going::Row> = going.rows.iter().filter(|r| r.clash).collect();
         let is_one = taken.len() == 1;
-        let done = if op == Op::Move { "moved" } else { "copied" };
+        let done = match op {
+            Op::Move => "moved",
+            Op::Export => "exported",
+            Op::Convert => "converted",
+            _ => "copied",
+        };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
             let (icon, _) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
@@ -1265,11 +1381,14 @@ impl App {
         let boxes = [
             (Clash::Number, "Add a number", "_1, _2 and so on"),
             (Clash::Card, "Add the card's name", "After the photo's name"),
-            (Clash::LeaveOut, "Leave out", "These photos stay as they are"),
+            (Clash::LeaveOut, "Leave out", if op.is_making() { "No file is made" } else { "These photos stay as they are" }),
             (Clash::Replace, "Replace", "The file there is lost"),
         ];
-        let width = (ui.available_width() - 8.0) / 2.0;
-        for pair in boxes.chunks(2) {
+        // new files have no card
+        let boxes: Vec<_> = boxes.into_iter().filter(|b| !op.is_making() || b.0 != Clash::Card).collect();
+        let in_row = if op.is_making() { 3 } else { 2 };
+        let width = (ui.available_width() - 8.0 * (in_row - 1) as f32) / in_row as f32;
+        for pair in boxes.chunks(in_row) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for (clash, title, about) in pair {
@@ -1368,6 +1487,8 @@ impl App {
     pub fn close_file_dialogs(&mut self) {
         self.file_page.copy.clash = None;
         self.file_page.moving.clash = None;
+        self.file_page.exporting.clash = None;
+        self.file_page.converting.clash = None;
         self.file_page.naming = None;
         self.file_page.gone = None;
     }
@@ -1688,6 +1809,15 @@ impl App {
     }
 }
 
+fn plan_of(more: &mut More, op: Op) -> &mut Plan {
+    match op {
+        Op::Move => &mut more.moving,
+        Op::Export => &mut more.out.export,
+        Op::Convert => &mut more.out.converting,
+        _ => &mut more.copy,
+    }
+}
+
 /// Shows the system's window to pick a folder, near this one.
 pub fn pick_folder(ctx: &egui::Context, title: &str, now: &Path) -> Receiver<Option<PathBuf>> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
@@ -1729,18 +1859,19 @@ fn sample_path(
     ui: &Ui,
     pieces: &[Piece],
     letters: Letters,
-    to: &[String],
+    plan: &Plan,
     (id, photo, n): (usize, &Photo, usize),
-    once: Once,
+    about: &About,
     size: f32,
 ) -> egui::text::LayoutJob {
     let divider = std::path::MAIN_SEPARATOR;
-    let target = names::target(pieces, letters, id, photo, n, once);
+    let target = names::target(pieces, letters, id, photo, n, about.once);
+    let beside = [photo.folder().display().to_string()];
+    let to = if plan.beside { &beside[..] } else { &plan.to[..] };
     let to = to.first().map(|t| t.trim().trim_end_matches(['\\', '/'])).unwrap_or_default();
     let before = if to.is_empty() { "?".to_owned() } else { to.to_owned() } + &divider.to_string();
     let folders: String = target.folders.iter().map(|f| format!("{f}{divider}")).collect();
-    let ending = &photo.name[names::stem(&photo.name).len()..];
-    name_editor::path_words(ui, &before, &folders, &target.stem, ending, size)
+    name_editor::path_words(ui, &before, &folders, &target.stem, &about.ending(), size)
 }
 
 /// The title of a window with a cross. Returns whether that was clicked.

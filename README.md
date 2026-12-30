@@ -1,6 +1,6 @@
 # NIPP – Nvertd Image Pre-Processing
 
-A Windows program for the work before Lightroom or Capture One: look through photos from a memory card, mark them, rename them, and copy or move them.
+A Windows program for the work before Lightroom or Capture One: look through photos from a memory card, mark them, rename them, copy or move them, convert infrared and ultraviolet RAWs, and export to other formats.
 
 **This is an early test version (alpha).** Features still change. Please try it on copies of a few photos first.
 
@@ -14,7 +14,8 @@ Get the `.exe` from [Releases](https://github.com/Nvertd/NIPP/releases). It need
 - **Photos** marks photos with keep, reject, stars, colors and keywords, groups bursts and exposure brackets, and filters them. Marks go into standard XMP: into an `.xmp` file beside RAW photos, and inside JPEGs.
 - **File Operations** renames, copies, moves and deletes. Copies can be read back and compared with the originals. Names and folders are built from tokens such as the date or the camera.
 
-UV/IR conversion and export come in a later version.
+- **UV/IR Convert** develops RAW photos from infrared, ultraviolet and full-spectrum cameras, with white balance and swapped color channels, and shows before and after.
+- **Export** writes TIFF, PSD, PNG, JPEG and WebP, with color space, size and sharpening to choose.
 
 It was made for the raw files (ARW) of the Sony A7R II and A7R VI, and for JPEGs. Other cameras are untested.
 
@@ -26,8 +27,8 @@ With [Rust](https://rustup.rs) installed:
 cargo build --release
 ```
 
-Windows builds use the `x86_64-pc-windows-gnu` target.
+Windows builds use the `x86_64-pc-windows-gnu` target. LibRaw and libwebp are included ready-made for 64-bit Windows (GNU) and Linux in `libraries/native`; `build.sh` there makes them again from their sources.
 
 ## Parts made by others
 
-The font is Red Hat Display (SIL Open Font License, see `assets/RedHatDisplay-LICENSE.txt`). `libraries/regex-lite` is a copy of the regex-lite crate (MIT or Apache 2.0).
+The font is Red Hat Display (SIL Open Font License, see `assets/RedHatDisplay-LICENSE.txt`). `libraries/regex-lite` is a copy of the regex-lite crate (MIT or Apache 2.0), and `libraries/jpeg-encoder` is a changed copy of the jpeg-encoder crate (licenses beside it). [LibRaw](https://www.libraw.org) opens the RAW photos and [libwebp](https://chromium.googlesource.com/webm/libwebp) writes WebP; their licenses are in `libraries/native/licenses`.

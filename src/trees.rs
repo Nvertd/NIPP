@@ -138,6 +138,7 @@ impl Trees {
         &mut self,
         going: &Going,
         is_move: bool,
+        is_making: bool,
         photos: &[Photo],
         live: &[usize],
         places: &[Arc<Place>],
@@ -206,7 +207,9 @@ impl Trees {
                 let arrives = |row: &crate::going::Row| row.goes().then(|| row.to.get(n).cloned().flatten()).flatten();
                 let mut covered: HashSet<String> = HashSet::new();
                 for row in going.rows.iter().filter(|r| !r.asks) {
-                    covered.extend(arrives(row).map(|dir| key(&dir.join(&row.stem))));
+                    // a new file only takes the place of one with its whole name
+                    let name = if is_making { row.name() } else { row.stem.clone() };
+                    covered.extend(arrives(row).map(|dir| key(&dir.join(name))));
                 }
                 let leaves = |id: &usize| is_move && going.rows.iter().any(|r| r.photo == *id && r.goes() && !r.asks);
                 add_there(&mut root, &place, shelves, open, photos, &covered, &leaves);
@@ -218,7 +221,9 @@ impl Trees {
                         node.asks += row.asks as usize;
                     });
                     let mut small = row.endings[1..].join(" ");
-                    if row.name() != photo.name {
+                    if is_making {
+                        small = format!("from {}", photo.name);
+                    } else if row.name() != photo.name {
                         small += if small.is_empty() { "" } else { ", " };
                         small += &format!("was {}", photo.name);
                     }
@@ -238,6 +243,11 @@ impl Trees {
         for node in self.from.iter_mut().chain(self.to.iter_mut().flatten()) {
             sort(node);
         }
+    }
+
+    /// Only what will be at the places.
+    pub fn show_new(&mut self, ui: &mut Ui, rect: Rect, tools: &mut Tools) {
+        self.pane(ui, rect, 1, "Destination", "as it will be", false, &mut HashSet::new(), tools);
     }
 
     /// Shows both, or what is wrong with a place. Returns whether ticks changed.
@@ -459,7 +469,7 @@ fn add_there(
         }
         let stem = names::stem(lower).to_owned();
         let id = open.get(&key(&dir.join(&file.name))).copied();
-        if covered.contains(&key(&dir.join(&stem))) || id.is_some_and(|id| leaves(&id)) {
+        if covered.contains(&key(&dir.join(&stem))) || covered.contains(&key(&dir.join(&file.name))) || id.is_some_and(|id| leaves(&id)) {
             continue;
         }
         let ending = &file.name[stem.len().min(file.name.len())..];

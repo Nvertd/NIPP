@@ -13,6 +13,7 @@ use egui::{
 };
 
 use crate::cull::{Change, Cull};
+use crate::convert::Convert;
 use crate::copies::Copies;
 use crate::dialogs::Dialog;
 use crate::file_page::FilePage;
@@ -39,8 +40,10 @@ use crate::{changelog, facts, system};
 pub enum Page {
     Home,
     Photos,
-    /// File Operations.
+    /// File Operations, and Export.
     Files,
+    /// UV/IR Convert.
+    Convert,
 }
 
 /// Popups that open on a button.
@@ -126,6 +129,7 @@ pub struct App {
     pub jobs: Jobs,
     pub copies: Copies,
     pub file_page: FilePage,
+    pub convert: Convert,
     /// Grows when photos get other numbers or files.
     pub stamp: u64,
     leaving: Option<Leaving>,
@@ -175,6 +179,7 @@ impl App {
             jobs: Jobs::new(ctx),
             copies: Copies::load(ctx),
             file_page: FilePage::default(),
+            convert: Convert::new(ctx),
             stamp: 0,
             leaving: None,
             quit: Quit::No,
@@ -267,6 +272,7 @@ impl App {
         self.cull = Cull::default();
         self.skipped = 0;
         self.file_page = FilePage::default();
+        self.convert = Convert::new(ctx);
         self.stamp += 1;
         self.loader = Loader::new(ctx.clone());
         self.home = Home::default();
@@ -485,6 +491,7 @@ impl App {
         self.loader = Loader::new(ctx.clone());
         self.stamp += 1;
         self.file_page.renumber(&new);
+        self.convert.renumber(&new);
         self.operations.refresh();
     }
 
@@ -746,7 +753,7 @@ impl App {
             });
             let (line, _) = ui.allocate_exact_size(vec2(9.0, 28.0), egui::Sense::hover());
             ui.painter().vline(line.center().x, line.y_range(), egui::Stroke::new(1.0, p.line));
-            if self.page == Page::Files {
+            if matches!(self.page, Page::Files | Page::Convert) {
                 return self.files_title(ui);
             }
             ui.label(RichText::new("Photos").font(theme::heavy(18.0)));
@@ -864,6 +871,8 @@ impl App {
             Page::Photos if self.cull.selected.len() > 1 => self.cull.deselect(true),
             Page::Photos => self.set_photo_view(false),
             Page::Files => self.leave_files(),
+            Page::Convert if self.convert.step_back() => {}
+            Page::Convert => self.leave_files(),
         }
     }
 
@@ -871,6 +880,12 @@ impl App {
         match action {
             Action::Shortcuts => return self.dialog = Some(Dialog::Shortcuts),
             Action::Home if self.page != Page::Home => return self.go_home(),
+            Action::Next if self.page == Page::Convert => return self.convert.step(&self.file_page.sent, 1),
+            Action::Previous if self.page == Page::Convert => return self.convert.step(&self.file_page.sent, -1),
+            Action::Magnify if self.page == Page::Convert => {
+                let pointer = ctx.input(|i| i.pointer.hover_pos());
+                return self.convert.toggle_zoom(&self.settings, pointer);
+            }
             _ if self.page != Page::Photos || self.cull.is_empty() => return,
             _ => {}
         }
@@ -987,6 +1002,7 @@ impl eframe::App for App {
             Page::Home => self.show_home(ui, below, frame),
             Page::Photos => self.show_photos(ui, below),
             Page::Files => self.show_files(ui, below),
+            Page::Convert => self.show_convert(ui, below),
         }
         self.show_progress(&ctx);
         self.show_dialog(&ctx);

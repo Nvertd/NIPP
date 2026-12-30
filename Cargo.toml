@@ -1,6 +1,6 @@
 [package]
 name = "nipp"
-version = "1.0.0-alpha.20.1"
+version = "1.0.0-alpha.21"
 edition = "2024"
 description = "Nvertd Image Pre-Processing: image tools for before Lightroom or Capture One"
 publish = false
@@ -8,7 +8,9 @@ publish = false
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 egui = "0.38.1"
+flate2 = "1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+jpeg-encoder = { path = "libraries/jpeg-encoder", features = ["simd"] }
 kurbo = "0.13"
 pollster = "1.0.3"
 quick-xml = "0.39"

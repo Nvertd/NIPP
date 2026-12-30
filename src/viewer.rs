@@ -84,6 +84,8 @@ pub struct Viewer {
     pub zoom: Option<Zoom>,
     /// Where the mouse was pressed to magnify while it is held.
     held: Option<Pos2>,
+    /// The part of the screen it was pressed in, if there are several.
+    held_in: usize,
     shown: Option<(usize, Instant)>,
     view: Option<View>,
 }
@@ -112,7 +114,7 @@ impl Viewer {
 
         let fitted = cards::fit(photo, frame);
         self.view = Some(View { frame, fitted, photo: size, pixels_per_point: points });
-        self.input(ui, frame, fitted, size, magnify);
+        self.input(ui, frame, fitted, size, magnify, 0);
 
         let painter = ui.painter().with_clip_rect(frame.intersect(ui.clip_rect()));
         let view = frame.size() * points;
@@ -182,7 +184,26 @@ impl Viewer {
         }
     }
 
-    fn input(&mut self, ui: &Ui, frame: Rect, fitted: Rect, photo: Vec2, magnify: f32) {
+    /// For photos that are painted by others, in one of several parts of the
+    /// screen with the same view. Returns where the photo goes. `size` is in
+    /// its own pixels.
+    pub fn place(&mut self, ui: &mut Ui, pane: usize, frame: Rect, size: Vec2, magnify: f32) -> Rect {
+        let points = ui.ctx().pixels_per_point();
+        let scale = (frame.width() / size.x).min(frame.height() / size.y);
+        let fitted = Rect::from_center_size(frame.center(), size * scale);
+        let is_under = ui.input(|i| i.pointer.hover_pos()).is_some_and(|at| frame.contains(at));
+        if pane == 0 || is_under {
+            self.view = Some(View { frame, fitted, photo: size, pixels_per_point: points });
+        }
+        ui.push_id(pane, |ui| self.input(ui, frame, fitted, size, magnify, pane));
+        let Some(zoom) = &mut self.zoom else { return fitted };
+        *zoom = zoom.clamped(frame.size() * points, size);
+        let shown = size * zoom.scale / points;
+        let corner = (frame.center() - zoom.center * shown).to_vec2() * points;
+        Rect::from_min_size((corner.round() / points).to_pos2(), shown)
+    }
+
+    fn input(&mut self, ui: &Ui, frame: Rect, fitted: Rect, photo: Vec2, magnify: f32, pane: usize) {
         let points = ui.ctx().pixels_per_point();
         let fit_scale = fitted.width() * points / photo.x;
         let response = ui.interact(frame, ui.scope_id().with("photo"), Sense::click_and_drag());
@@ -198,7 +219,9 @@ impl Viewer {
 
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
-        if let Some(origin) = self.held {
+        if self.held.is_some() && self.held_in != pane {
+            // the other part moves the view
+        } else if let Some(origin) = self.held {
             if !down || !ui.input(|i| i.focused) {
                 self.held = None;
                 self.zoom = None;
@@ -214,7 +237,7 @@ impl Viewer {
             // beside the photo there is nothing to magnify
             if let Some(pointer) = pointer.filter(|at| fitted.contains(*at)) {
                 self.zoom = zoomed(None, pointer, magnify);
-                self.held = Some(pointer);
+                (self.held, self.held_in) = (Some(pointer), pane);
             }
         } else if response.dragged_by(PointerButton::Primary)
             && let Some(zoom) = &mut self.zoom

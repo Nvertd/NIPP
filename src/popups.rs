@@ -134,6 +134,7 @@ impl App {
     fn set_magnify(&mut self, percent: u32) {
         self.settings.magnify = percent.clamp(5, 800) as f32 / 100.0;
         self.cull_page.resize_zoom(self.settings.magnify);
+        self.convert.resize_zoom(self.settings.magnify);
     }
 
     pub fn advance_choices(&mut self, ui: &mut Ui) {

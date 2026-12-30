@@ -4,7 +4,7 @@
 
 pub const VERSION: &str = "1.0.0";
 /// Empty for a release.
-pub const STAGE: &str = "Alpha 20.1";
+pub const STAGE: &str = "Alpha 21";
 
 pub struct Entry {
     pub date: &'static str,
@@ -21,6 +21,17 @@ const fn alpha(stage: &'static str, text: &'static str) -> Entry {
 
 /// Newest first. Versions before Alpha 15 were a clickable mockup.
 pub const ENTRIES: &[Entry] = &[
+    Entry {
+        date: "Dec 30, 2026",
+        version: "1.0.0",
+        stage: "Alpha 21",
+        kind: "Major",
+        text: "UV/IR Convert and Export work. Convert sets the white balance, swaps color channels and shows before and \
+               after, side by side or with a line to drag. Export writes TIFF, PSD, PNG, JPEG and WebP, with color \
+               space, size, sharpening and photo data to choose, and shows the folders as they will be. Both share \
+               their presets, estimate how large the files get and work on several photos at once. LibRaw decodes the \
+               RAWs, and nothing else has to be installed",
+    },
     Entry {
         date: "Dec 30, 2026",
         version: "1.0.0",

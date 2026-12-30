@@ -26,6 +26,8 @@ pub enum Dialog {
     Clash,
     /// NIPP is about to close while it works.
     Quit,
+    /// How UV/IR Convert writes its files.
+    Export,
 }
 
 /// What windows are shown on, over the page.
@@ -45,7 +47,7 @@ impl App {
         }
         .min(ctx.content_rect().width() - 40.0);
         // a large window, in which a slip of the mouse should cost nothing
-        let is_large = dialog == Dialog::Operations;
+        let is_large = matches!(dialog, Dialog::Operations | Dialog::Export);
         let keeps_open = is_large || matches!(dialog, Dialog::Name | Dialog::Presets | Dialog::Clash);
         let frame = if is_large { theme::popup_frame(ctx, 20).corner_radius(18) } else { theme::dialog_frame(ctx) };
         let shown = Modal::new(Id::unique("dialog")).backdrop_color(BACKDROP).frame(frame).show(ctx, |ui| {
@@ -62,6 +64,7 @@ impl App {
                 Dialog::Presets => return self.presets_dialog(ui),
                 Dialog::Clash => return self.clash_dialog(ui),
                 Dialog::Quit => return self.quit_dialog(ui),
+                Dialog::Export => return self.export_dialog(ui),
             }
             ui.add_space(12.0);
             Btn::new("Close").look(Look::Primary).height(44.0).width(ui.available_width()).show(ui).clicked()
@@ -74,8 +77,14 @@ impl App {
             self.close_preferences();
             self.close_file_dialogs();
             // it may have opened another one
-            if self.dialog == Some(dialog) {
+            if self.dialog.as_ref() == Some(&dialog) {
                 self.dialog = None;
+                if dialog == Dialog::Export {
+                    self.file_page.window = None;
+                } else if self.file_page.window.is_some() && matches!(dialog, Dialog::Name | Dialog::Presets) {
+                    // back to the window it was opened from
+                    self.dialog = Some(Dialog::Export);
+                }
             }
         }
     }

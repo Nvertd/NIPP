@@ -228,7 +228,7 @@ impl App {
     fn rename_error(&self) -> Option<(String, bool)> {
         let page = &self.file_page;
         let photos: Vec<(usize, &Photo)> = on(&page.sent, &page.off, &self.cull.photos);
-        let dead = names::dead_tokens(&page.rename.editor.field.pieces(), &photos);
+        let dead = names::dead_tokens(&page.rename.editor.field.pieces(), &photos, page.once);
         if !dead.is_empty() {
             return Some((format!("{}. Take it out of the name.", names::about_dead(&dead)), false));
         }

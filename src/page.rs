@@ -870,26 +870,26 @@ impl App {
 }
 
 /// The least between two photos of the bottom strip.
-const FILM_GAP: f32 = 9.0;
+pub const FILM_GAP: f32 = 9.0;
 /// Room above and below all of its photos.
 const FILM_EDGE: f32 = 4.0;
 /// Photos don't get lower than this to fit into the strip, nor higher.
 const FILM_LOW: f32 = 66.0;
 const FILM_HIGH: f32 = 213.0;
 /// Room for a scroll bar.
-const BAR: f32 = 12.0;
+pub const BAR: f32 = 12.0;
 
 /// Where everything in the bottom strip goes.
-struct Film {
-    places: Vec<Rect>,
-    rows: usize,
-    size: Vec2,
+pub struct Film {
+    pub places: Vec<Rect>,
+    pub rows: usize,
+    pub size: Vec2,
 }
 
 impl Film {
     /// Shows `count` things at the set size of a thumbnail, or as large as
     /// possible with all of them in sight. `width` tells how wide one is.
-    fn new(room: Vec2, size: Option<f32>, count: usize, width: impl Fn(usize, f32) -> f32) -> Film {
+    pub fn new(room: Vec2, size: Option<f32>, count: usize, width: impl Fn(usize, f32) -> f32) -> Film {
         let inside = room - Vec2::splat(2.0 * FILM_EDGE);
         let height_of = |rows: usize| (inside.y - (rows - 1) as f32 * FILM_GAP) / rows as f32;
         let rows_of = |height: f32| (((inside.y + FILM_GAP) / (height + FILM_GAP)) as usize).max(1);
@@ -983,7 +983,7 @@ const BAR_IN_ONE_ROW: f32 = 925.0;
 /// The small button between Keep and Reject.
 const RESET: f32 = 28.0;
 
-fn config_button(ui: &mut Ui, open: bool, tip: &str) -> egui::Response {
+pub fn config_button(ui: &mut Ui, open: bool, tip: &str) -> egui::Response {
     let button = Btn::new("").icon(Icon::Settings).icon_size(17.0).padding(10.0).muted(true);
     button.on(open).tip(tip).second().show(ui)
 }

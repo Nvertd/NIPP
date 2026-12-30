@@ -76,7 +76,7 @@ impl Progress {
     }
 
     pub fn added(&mut self, job: &Job) {
-        if !job.is_quick && !matches!(job.op, Op::Rename | Op::Undo) {
+        if !job.is_quick && !matches!(job.op, Op::Rename | Op::Undo | Op::Convert) {
             self.shows.push(job.number);
         }
         self.last = None;
@@ -187,6 +187,8 @@ pub fn speed_words(op: Op, speed: f32) -> String {
     let number = |v: f32| if v < 9.95 { format!("{v:.1}") } else { format!("{v:.0}") };
     if op.is_copying() {
         format!("{} MB/s", number(speed / 1e6))
+    } else if op.is_making() {
+        format!("{} photos/min", number(speed * 60.0))
     } else {
         format!("{} photos/s", number(speed))
     }
@@ -209,6 +211,8 @@ fn icon_of(op: Op) -> Icon {
         Op::Delete => Icon::Bin,
         Op::Rename => Icon::Pencil,
         Op::Undo => Icon::Reset,
+        Op::Export => Icon::Export,
+        Op::Convert => Icon::Swap,
     }
 }
 
@@ -459,7 +463,12 @@ fn numbers(sight: &Sight) -> [String; 3] {
         Some(live) if r.op.is_copying() => live.bytes(),
         _ => r.lines.iter().filter(|l| l.state == State::Done).flat_map(|l| &l.files).map(|f| f.bytes).sum(),
     };
-    [time, speed, format!("{} / {}", facts::size(bytes), facts::size(r.bytes))]
+    // How large new files get is a guess until they are there.
+    let sizes = match over && r.op.is_making() {
+        true => facts::size(bytes),
+        false => format!("{} / {}", facts::size(bytes), facts::size(r.bytes)),
+    };
+    [time, speed, sizes]
 }
 
 fn paint_counts(ui: &Ui, right: egui::Pos2, sight: &Sight, size: f32) {
@@ -497,7 +506,7 @@ fn header(ui: &mut Ui, rect: Rect, sight: &Sight, radius: u8) -> Option<Act> {
     let now = sight.at().and_then(|l| l.files.first());
     let from = now.and_then(|f| f.from.parent());
     paint_path(ui, pos2(left, y(0)), &r.from, from, 16.0, width);
-    if r.op.is_copying() {
+    if r.op.is_copying() || r.op.is_making() {
         paint_path(ui, pos2(left, y(1)), &r.to, now.and_then(|f| f.to.parent()), 16.0, width);
     } else {
         fitted(ui, pos2(left, y(1)), target_words(r), regular(15.0), p.muted, width);
@@ -653,7 +662,9 @@ impl App {
         }
         let is_over = running.is_none();
         let job = running.or(self.jobs.window.last.as_ref().map(|(job, _)| job.clone()))?;
-        
+        if self.page == crate::app::Page::Convert && job.op == Op::Convert {
+            return None; // the page shows it itself
+        }
         if self.jobs.window.is_open {
             return None;
         }
@@ -715,7 +726,7 @@ impl App {
                 let width = (right - left - 14.0) * 0.55;
                 let now = sight.at().and_then(|l| l.files.first());
                 paint_path(ui, pos2(left, upper), &r.from, now.and_then(|f| f.from.parent()), 13.0, width);
-                if r.op.is_copying() {
+                if r.op.is_copying() || r.op.is_making() {
                     paint_path(ui, pos2(left, lower), &r.to, now.and_then(|f| f.to.parent()), 13.0, width);
                 } else {
                     fitted(ui, pos2(left, lower), target_words(r), regular(12.5), p.muted, width);
@@ -999,7 +1010,7 @@ fn job_card(
         ui.painter().rect_filled(line.with_max_x(left + line.width() * share), 1, p.pick);
     }
     let end = match r.op {
-        Op::Copy | Op::Move => r.to.first().map(|t| t.display().to_string()).unwrap_or_default(),
+        Op::Copy | Op::Move | Op::Export | Op::Convert => r.to.first().map(|t| t.display().to_string()).unwrap_or_default(),
         Op::Delete if r.for_good => "For good".to_owned(),
         Op::Delete => "Recycle Bin".to_owned(),
         _ => "New names".to_owned(),
@@ -1299,8 +1310,8 @@ fn log_page(ui: &mut Ui, rect: Rect, sight: &Sight) {
     let marks = plot.with_max_y(plot.top() + 28.0);
     let field = plot.with_min_y(marks.bottom());
     let seconds = (ms as f32 / 1000.0).max(8.0);
-    let unit = if r.op.is_copying() { 1e6 } else { 1.0 };
-    let top = round_up(r.speeds.iter().map(|s| s[1] / unit).fold(1.0, f32::max) * 1.02) * unit;
+    let unit = if r.op.is_copying() { 1e6 } else if r.op.is_making() { 1.0 / 60.0 } else { 1.0 };
+    let top = round_up(r.speeds.iter().map(|s| s[1] / unit).fold(if r.op.is_making() { 0.1 } else { 1.0 }, f32::max) * 1.02) * unit;
     let x = |s: f32| field.left() + field.width() * s / seconds;
     let y = |v: f32| field.bottom() - field.height() * v / top;
     let steps = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 3600.0];

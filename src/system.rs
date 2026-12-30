@@ -321,6 +321,10 @@ pub fn recycle(files: &[PathBuf]) -> Result<(), String> {
     inner::recycle(files)
 }
 
+pub fn free_memory_mb() -> Option<f32> {
+    memory().map(|(free, _)| (free >> 20) as f32)
+}
+
 /// Free memory and all of it, in bytes.
 pub fn memory() -> Option<(u64, u64)> {
     inner::memory()

@@ -447,7 +447,7 @@ fn shares_sidecar(raw: &Path) -> bool {
 }
 
 /// The current time as XMP writes it.
-fn now() -> String {
+pub fn now() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let ((y, m, d), s) = (date_from_days(secs / 86400), secs % 86400);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
