@@ -2,7 +2,7 @@
 
 A Windows program for the work before Lightroom or Capture One: look through photos from a memory card, mark them, rename them, copy or move them, convert infrared and ultraviolet RAWs, and export to other formats.
 
-**This is an early test version (alpha).** Features still change. Please try it on copies of a few photos first.
+**This is a test version (beta).** Please try it on copies of a few photos first.
 
 ## Download
 

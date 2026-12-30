@@ -47,7 +47,7 @@ pub struct Exports {
     /// Photos converted at once. 0 stands for what suits this PC.
     pub at_once: usize,
     pub strip: f32,
-    /// Kept names with the channel swap, and their place among the others.
+    /// Kept names with the channel swap or the export format, and their place among the others.
     /// Older versions can't read those.
     pub names: Vec<(usize, NamePreset)>,
     /// The same for the settings of Copy and Move, and for their presets.
@@ -62,7 +62,7 @@ pub struct Exports {
 }
 
 pub fn has_swap(pieces: &[Piece]) -> bool {
-    pieces.iter().any(|p| matches!(p, Piece::Token(chip) if chip.token == Token::Swap))
+    pieces.iter().any(|p| matches!(p, Piece::Token(chip) if matches!(chip.token, Token::Swap | Token::ExportFormat)))
 }
 
 impl Default for Exports {

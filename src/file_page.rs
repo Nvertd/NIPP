@@ -143,6 +143,7 @@ struct MadeFor {
     clash: Option<Clash>,
     plan: Plan,
     swap: Option<crate::develop::Swap>,
+    format: Option<crate::formats::Format>,
 }
 
 /// The Copy or the Move page.
@@ -293,6 +294,7 @@ impl FilePage {
         };
         let stamp = version.wrapping_mul(1_000_003) ^ (self.off_version << 20) ^ self.sent.len() as u64;
         let stamp = stamp ^ self.once.swap.map_or(0, |s| s as u64 + 1) << 50;
+        let stamp = stamp ^ self.once.format.map_or(0, |f| f as u64 + 1) << 54;
         About { photos, sample, once: self.once, stamp, made: self.made }
     }
 }
@@ -498,6 +500,7 @@ impl App {
             Op::Export => out.export.look,
             _ => None,
         };
+        page.once.format = look.map(|l| l.format);
         page.made = look.map(|look| look.format.ending());
         if let Some((place, picked)) = &page.picker {
             let place = *place;
@@ -687,7 +690,7 @@ impl App {
             shelves.version,
             self.jobs.tasks.all().iter().map(|j| j.number).sum(),
         ];
-        let made_for = MadeFor { numbers, clash: side.clash, plan: plan.clone(), swap: page.once.swap };
+        let made_for = MadeFor { numbers, clash: side.clash, plan: plan.clone(), swap: page.once.swap, format: page.once.format };
         if side.made_for.as_ref() == Some(&made_for) {
             return;
         }

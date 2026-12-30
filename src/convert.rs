@@ -397,11 +397,74 @@ impl Convert {
     }
 }
 
+const RED: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6f);
+const GREEN: Color32 = Color32::from_rgb(0x3f, 0xb9, 0x50);
+const BLUE: Color32 = Color32::from_rgb(0x4c, 0x8d, 0xff);
+/// Cold to warm, as sliders for the white balance show it.
+const WARMTH: [Color32; 3] = [BLUE, Color32::from_rgb(0xe4, 0xe6, 0xea), Color32::from_rgb(0xff, 0xc4, 0x2e)];
+
 const VIEWS: [(View, &str, &str); 3] = [
     (View::Original, "Original", "As the camera made it: its own white balance, no swap"),
     (View::Balanced, "After WB", "With the white balance chosen here"),
     (View::Swapped, "After swap", "With the white balance and the channel swap"),
 ];
+
+/// A thin line around a button with these colors from left to right: running
+/// into each other, or each with its own part.
+fn color_border(ui: &Ui, rect: Rect, colors: &[Color32], runs: bool) {
+    const RADIUS: f32 = 10.0;
+    const CORNER: usize = 8;
+    const STEPS: usize = 24;
+    let rect = rect.shrink(0.75);
+    let n = colors.len();
+    let mut cuts: Vec<f32> = (1..STEPS).map(|i| i as f32 / STEPS as f32).collect();
+    if !runs {
+        // two points at each border between colors keep it sharp
+        cuts = (1..n).flat_map(|i| [i as f32 / n as f32 - 0.001, i as f32 / n as f32 + 0.001]).collect();
+    }
+    let xs = cuts.iter().map(|c| rect.left() + c * rect.width());
+    let xs: Vec<f32> = xs.filter(|x| (rect.left() + RADIUS..rect.right() - RADIUS).contains(x)).collect();
+    let corner = |center: Pos2, from: f32| {
+        (0..=CORNER).map(move |i| {
+            let angle = (from + i as f32 / CORNER as f32) * std::f32::consts::FRAC_PI_2;
+            center + RADIUS * vec2(angle.cos(), angle.sin())
+        })
+    };
+    let inner = rect.shrink(RADIUS);
+    let mut points: Vec<Pos2> = corner(inner.left_top(), 2.0).collect();
+    points.extend(xs.iter().map(|x| pos2(*x, rect.top())));
+    points.extend(corner(inner.right_top(), 3.0));
+    points.extend(corner(inner.right_bottom(), 0.0));
+    points.extend(xs.iter().rev().map(|x| pos2(*x, rect.bottom())));
+    points.extend(corner(inner.left_bottom(), 1.0));
+    let colors = colors.to_vec();
+    let color = move |_: Rect, at: Pos2| {
+        let part = ((at.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        if !runs {
+            return colors[((part * n as f32) as usize).min(n - 1)];
+        }
+        let place = part * (n - 1) as f32;
+        let i = (place as usize).min(n - 2);
+        colors[i].lerp_to_gamma(colors[i + 1], place - i as f32)
+    };
+    ui.painter().add(egui::epaint::PathShape {
+        points,
+        closed: true,
+        fill: Color32::TRANSPARENT,
+        stroke: egui::epaint::PathStroke::new_uv(1.5, color),
+    });
+}
+
+/// The channels a swap moves, in its order.
+fn colors_of(swap: Swap) -> &'static [Color32] {
+    match swap {
+        Swap::RedBlue => &[RED, BLUE],
+        Swap::RedGreen => &[RED, GREEN],
+        Swap::GreenBlue => &[GREEN, BLUE],
+        Swap::Forward => &[RED, GREEN, BLUE],
+        Swap::Backward => &[RED, BLUE, GREEN],
+    }
+}
 
 /// One or two views at a time. The only one goes to another when it is
 /// clicked, and a third one takes the place of one of the two.
@@ -545,9 +608,8 @@ impl App {
         {
             (out.colors.factors, out.is_set) = (camera, true);
         }
-        let colors = [("Red", 0xff6b6f), ("Green", 0x3fb950), ("Blue", 0x4c8dff)];
+        let colors = [("Red", RED), ("Green", GREEN), ("Blue", BLUE)];
         for (c, (name, color)) in colors.into_iter().enumerate() {
-            let color = Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);
             let value = &mut out.colors.factors[c];
             let old = *value;
             ui.horizontal(|ui| {
@@ -604,13 +666,16 @@ impl App {
         let going = self.file_page.going_of(Op::Convert);
         let paths: Vec<String> =
             going.rows.iter().filter(|r| r.goes()).flat_map(|r| r.paths()).map(|f| f.display().to_string()).collect();
-        let mut lines = vec![("Preset", preset), ("Format", format!("{}, {}", look.in_words(), look.used_space().name()))];
-        if look.resize {
-            lines.push(("Size", format!("{} px, sharpening {}", look.edge, look.sharpen.name().to_lowercase())));
-        }
-        if !look.keep_data {
-            lines.push(("Photo data", "Left out".to_owned()));
-        }
+        const GAP: &str = "\u{2003}";
+        let mut format = look.words();
+        format.push(look.used_space().name().to_owned());
+        let size = match look.resize {
+            true => format!("{} px{GAP}Sharpen {}", look.edge, look.sharpen.name().to_lowercase()),
+            false => "Off".to_owned(),
+        };
+        let data = if look.keep_data { "Kept, with marks" } else { "Left out" };
+        let mut lines =
+            vec![("Preset", preset), ("Format", format.join(GAP)), ("Resize", size), ("Photo data", data.to_owned())];
         let more = if paths.len() > 1 { format!("  +{}\u{a0}more", paths.len() - 1) } else { String::new() };
         let typed = plan.to.first().map(|t| t.trim()).filter(|t| !t.is_empty());
         let folder = if plan.beside { "Beside each photo" } else { typed.unwrap_or("No folder") };
@@ -776,7 +841,13 @@ impl App {
             let out = &mut self.settings.more.out;
             for (view, name, about) in VIEWS {
                 let is_on = out.views.contains(&view);
-                if Btn::new(name).height(theme::CONTROL).on(is_on).tip(about).show(ui).clicked() {
+                let button = Btn::new(name).height(theme::CONTROL).on(is_on).tip(about).show(ui);
+                match view {
+                    View::Original => {}
+                    View::Balanced => color_border(ui, button.rect, &WARMTH, true),
+                    View::Swapped => color_border(ui, button.rect, colors_of(out.colors.swap), false),
+                }
+                if button.clicked() {
                     pick_view(&mut out.views, view);
                 }
             }

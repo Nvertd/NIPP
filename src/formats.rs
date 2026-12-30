@@ -253,6 +253,11 @@ impl Look {
 
     /// "JPEG, quality 90".
     pub fn in_words(&self) -> String {
+        self.words().join(", ")
+    }
+
+    /// The format and its main settings, one by one.
+    pub fn words(&self) -> Vec<String> {
         let t = &self.tuning;
         let mut words = vec![self.format.name().to_owned()];
         match self.format {
@@ -265,7 +270,7 @@ impl Look {
         if self.format == Format::Tiff {
             words.push(if t.tiff_zip { "ZIP" } else { "uncompressed" }.into());
         }
-        words.join(", ")
+        words
     }
 
     /// Roughly how many MB a photo of this size will have.

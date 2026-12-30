@@ -247,13 +247,16 @@ impl App {
         if op == Op::Export {
             let mut on = camera.is_used;
             let is_free = camera.off.is_empty();
-            if ui.add_enabled_ui(is_free, |ui| theme::small_switch(ui, &mut on, "Use the camera's embedded JPEG")).inner {
+            let switch = ui.add_enabled_ui(is_free, |ui| theme::small_switch(ui, &mut on, "Use Embedded JPEG"));
+            if switch.inner {
                 look.embedded = on;
             }
-            let n = self.file_page.sent.len();
             if !is_free {
-                caption(ui, &camera.off);
-            } else if camera.copied > 0 && camera.copied == n {
+                let id = ui.scope_id().with("why not the embedded JPEG");
+                ui.interact(switch.response.rect, id, Sense::hover()).on_hover_text(&camera.off);
+            }
+            let n = self.file_page.sent.len();
+            if camera.copied > 0 && camera.copied == n {
                 caption(ui, "Copied as it is, without compressing it again. So quality, size limit and color space don't apply.");
             } else if camera.copied > 0 {
                 caption(ui, &format!("Copied as it is for {} of {n} photos. The settings below are for the others.", camera.copied));
@@ -285,8 +288,14 @@ impl App {
                     caption(ui, "NIPP picks the best quality that fits, for each photo.");
                 }
                 let all = [(Detail::Full, "4:4:4"), (Detail::Half, "4:2:2"), (Detail::Quarter, "4:2:0")];
-                choice(ui, "Color detail", &mut t.jpeg_detail, &all);
-                note = "4:4:4 keeps all color detail. 4:2:0 makes smaller files, and can soften thin lines between strong colors.";
+                let about = "4:4:4 keeps all color detail. 4:2:0 makes smaller files, and can soften thin lines between \
+                             strong colors.";
+                let choices = all.map(|(v, name)| (v, Label::Text(name), about));
+                row(ui, "Color detail", about, |ui| {
+                    if let Some(new) = theme::wide_segment(ui, "Color detail", t.jpeg_detail, &choices, &[]) {
+                        t.jpeg_detail = new;
+                    }
+                });
             }),
             Format::WebP => {
                 quality(ui, "Quality", "The end of the slider is lossless", &mut t.webp_quality, 1..=LOSSLESS);

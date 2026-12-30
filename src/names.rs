@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::develop::Swap;
 use crate::exif::{Drive, date_from_days};
 use crate::facts;
+use crate::formats::Format;
 use crate::marks::Flag;
 use crate::photo::Photo;
 use crate::places::Kind as Kind_;
@@ -28,6 +29,8 @@ pub enum Token {
     Hierarchy,
     /// Which channels UV/IR Convert swaps, or did when it made the file.
     Swap,
+    /// The format that Export or UV/IR Convert writes.
+    ExportFormat,
     Folder,
     ParentFolder,
     Counter,
@@ -88,7 +91,7 @@ pub enum Token {
 /// All tokens, in the parts the window lists them in.
 pub const PARTS: [(&str, &[Token]); 10] = [
     ("Folders", &[Token::Subfolder, Token::Hierarchy, Token::Folder, Token::ParentFolder]),
-    ("Name", &[Token::Name, Token::NumberInName, Token::Format, Token::Card, Token::Swap]),
+    ("Name", &[Token::Name, Token::NumberInName, Token::Format, Token::ExportFormat, Token::Card, Token::Swap]),
     ("Counter", &[Token::Counter, Token::Shot, Token::ShutterCount]),
     (
         "Date and time",
@@ -170,6 +173,7 @@ impl Token {
             Token::Subfolder => "Subfolder",
             Token::Hierarchy => "Hierarchy",
             Token::Swap => "Channel swap",
+            Token::ExportFormat => "Export format",
             Token::Folder => "Folder",
             Token::ParentFolder => "Parent folder",
             Token::Counter => "Counter",
@@ -268,11 +272,13 @@ pub struct Once {
     pub now: f64,
     /// The channel swap, in UV/IR Convert.
     pub swap: Option<Swap>,
+    /// The format of the new files, in Export and UV/IR Convert.
+    pub format: Option<Format>,
 }
 
 impl Once {
     pub fn new() -> Once {
-        Once { seed: new_seed(), now: now(), swap: None }
+        Once { seed: new_seed(), now: now(), swap: None, format: None }
     }
 }
 
@@ -351,6 +357,7 @@ impl Chip {
                 Kind_::Folder => String::new(),
                 _ => volume_name(&photo.place.name).to_owned(),
             },
+            Token::ExportFormat => once.format.map_or("", Format::name).to_owned(),
             Token::Swap => {
                 let swap = once.swap.or(m.made.as_ref().and_then(|made| made.swap));
                 swap.map(|swap| swap.in_names(&self.format)).unwrap_or_default()
@@ -623,6 +630,9 @@ pub fn dead_tokens(pieces: &[Piece], photos: &[(usize, &Photo)], once: Once) -> 
 pub fn about_dead(dead: &[Token]) -> String {
     if dead == [Token::Swap] {
         return "Channel swap is only known in UV/IR Convert, and for files it made since Alpha 21.1".to_owned();
+    }
+    if dead == [Token::ExportFormat] {
+        return "Export format is only known in Export and UV/IR Convert".to_owned();
     }
     let names: Vec<&str> = dead.iter().map(|t| t.name()).collect();
     if names.is_empty() { String::new() } else { format!("None of these photos has a value for {}", names.join(" or ")) }
@@ -1133,6 +1143,14 @@ mod tests {
         Arc::get_mut(&mut p.meta).unwrap().made = Some(made);
         assert_eq!(all(&p, Once::default()), ["RBG_Rotated", "RBG_Rot", "RBG", "Rotated"]);
         assert!(dead_tokens(&[Piece::Token(chip(""))], &[(0, &p)], Once::default()).is_empty());
+    }
+
+    #[test]
+    fn the_export_format_is_known_where_files_are_made() {
+        let p = photo("a.arw", TIME, Marks::default());
+        let chip = Chip::new(Token::ExportFormat);
+        assert_eq!(chip.value(0, &p, 0, Once { format: Some(Format::Tiff), ..Once::default() }), "TIFF");
+        assert_eq!(dead_tokens(&[Piece::Token(chip)], &[(0, &p)], Once::default()), [Token::ExportFormat]);
     }
 
     #[test]
