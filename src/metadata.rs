@@ -126,7 +126,11 @@ impl Data {
 
     /// The directories for a file of this size: `more` is added to the first
     /// one. Placed at `at` within the file, which has to be even.
-    pub fn directories(&self, size: (u32, u32), space: Space, more: Vec<Field>, at: u32) -> Vec<u8> {
+    pub fn directories(&self, size: (u32, u32), space: Space, mut more: Vec<Field>, at: u32) -> Vec<u8> {
+        // every export is upright, but for a JPEG that is copied as it is
+        if more.iter().all(|f| f.tag != 0x112) {
+            more.push(Field::short(0x112, &[1]));
+        }
         let mut exif = self.exif.clone();
         exif.push(Field::short(0xa001, &[if space == Space::Srgb { 1 } else { 0xffff }]));
         exif.push(Field::long(0xa002, &[size.0]));
@@ -134,7 +138,6 @@ impl Data {
         let mut main = self.main.clone();
         main.retain(|f| more.iter().all(|m| m.tag != f.tag));
         main.extend(more);
-        main.push(Field::short(0x112, &[1])); // every export is upright
         // the pointers are filled in once it is known how long the first one is
         main.push(Field::long(EXIF, &[0]));
         if !self.gps.is_empty() {
@@ -160,8 +163,13 @@ impl Data {
 
     /// An EXIF block as JPEG, PNG, WebP and PSD files hold it.
     pub fn block(&self, size: (u32, u32), space: Space) -> Vec<u8> {
+        self.turned_block(size, space, 1)
+    }
+
+    /// The same for a picture that still has to be turned to be upright.
+    pub fn turned_block(&self, size: (u32, u32), space: Space, orientation: u16) -> Vec<u8> {
         let mut out = b"II*\0\x08\0\0\0".to_vec();
-        let more = vec![Field::ratio(0x11a, (300, 1)), Field::ratio(0x11b, (300, 1)), Field::short(0x128, &[2])];
+        let more = vec![Field::short(0x112, &[orientation]), Field::ratio(0x11a, (300, 1)), Field::ratio(0x11b, (300, 1)), Field::short(0x128, &[2])];
         out.extend(self.directories(size, space, more, 8));
         out
     }

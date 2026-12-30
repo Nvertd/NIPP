@@ -17,24 +17,85 @@ use crate::theme::{self, Btn, Entry, FIELD, Label, bold, caption, palette, regul
 /// Room for the names of the settings.
 const NAME: f32 = 104.0;
 
+/// What the camera's embedded JPEGs are good for with the settings as they are.
+#[derive(Default)]
+struct Camera {
+    /// Why they can't be used.
+    off: String,
+    /// Whether they are used.
+    is_used: bool,
+    /// How many of them are copied as they are.
+    copied: usize,
+    space: Option<Space>,
+}
+
 impl App {
+    /// All raws need a large enough JPEG, so that no photo differs silently.
+    fn camera(&self, op: Op, look: &Look) -> Camera {
+        if op != Op::Export {
+            return Camera::default();
+        }
+        let sent = self.file_page.sent.iter().map(|i| &self.cull.photos[*i]);
+        let raws: Vec<_> = sent.filter(|p| p.is_raw()).collect();
+        let long = |m: &crate::exif::Meta| m.width.max(m.height);
+        let fits = |m: &crate::exif::Meta| m.picture_of(look.long_edge(long(m))).is_some();
+        let small: Vec<_> = raws.iter().filter(|p| !fits(&p.meta)).collect();
+        let least = small.iter().map(|p| p.meta.largest_picture().map_or(0, |e| e.width)).min();
+        let off = match least {
+            _ if raws.is_empty() => "Only for RAW photos.".to_owned(),
+            None => String::new(),
+            Some(0) => format!("{} no embedded JPEG.", if raws.len() == 1 { "This photo has" } else { "Some of these photos have" }),
+            Some(px) if raws.len() == 1 => format!("The one in this photo is only {px} px wide. Resize to that or less to use it."),
+            Some(px) => format!(
+                "Too small in {} of {} RAW photos, the smallest is {px} px wide. Resize to that or less to use it.",
+                small.len(),
+                raws.len()
+            ),
+        };
+        let is_used = look.embedded && off.is_empty();
+        let is_copied = |m: &crate::exif::Meta| look.format == Format::Jpeg && look.long_edge(long(m)) == long(m);
+        let copied = if is_used { raws.iter().filter(|p| is_copied(&p.meta)).count() } else { 0 };
+        let space = raws.first().map(|p| crate::develop::camera_space(&p.meta));
+        Camera { off, is_used, copied, space }
+    }
+
     pub fn look(&mut self, op: Op) -> Look {
         self.plan(op).look.unwrap_or_default()
     }
 
+    /// Whether the new files are made from the JPEGs inside the raws.
+    pub fn uses_camera(&self, op: Op) -> bool {
+        self.recipe(op).is_some_and(|r| r.look.embedded)
+    }
+
     /// About how many bytes the new file of a photo will have.
-    pub fn guess(&self, op: Op, photo: usize) -> u64 {
+    /// `camera` is `uses_camera`, which looks at all photos.
+    pub fn guess(&self, op: Op, photo: usize, camera: bool) -> u64 {
         let out = &self.settings.more.out;
         let look = if op == Op::Convert { out.converting.look } else { out.export.look };
         let m = &self.cull.photos[photo].meta;
+        let long = m.width.max(m.height);
+        if camera
+            && let Some(look) = look
+            && self.cull.photos[photo].is_raw()
+            && look.format == Format::Jpeg
+            && look.long_edge(long) == long
+            && let Some(inside) = m.largest_picture()
+        {
+            return inside.len;
+        }
         (look.unwrap_or_default().guess_mb(m.width.max(1), m.height.max(1)) * 1e6) as u64
     }
 
     pub fn recipe(&self, op: Op) -> Option<Recipe> {
         let out = &self.settings.more.out;
         match op {
-            Op::Export => Some(Recipe { look: out.export.look?, colors: None }),
-            Op::Convert => Some(Recipe { look: out.converting.look?, colors: Some(out.colors) }),
+            Op::Export => {
+                let look = out.export.look?;
+                Some(Recipe { look: Look { embedded: self.camera(op, &look).is_used, ..look }, colors: None })
+            }
+            // a preset of Export can bring the switch along
+            Op::Convert => Some(Recipe { look: Look { embedded: false, ..out.converting.look? }, colors: Some(out.colors) }),
             _ => None,
         }
     }
@@ -61,9 +122,13 @@ impl App {
         }
     }
 
-    fn what_photos_have(&self) -> Vec<Has> {
+    fn what_photos_have(&self, camera: &Camera) -> Vec<Has> {
         let has = |i: &usize| {
             let photo = &self.cull.photos[*i];
+            if photo.is_raw() && camera.is_used {
+                let long_edge = photo.meta.width.max(photo.meta.height);
+                return Has { bits: 8, is_raw: false, long_edge, colors: crate::develop::camera_space(&photo.meta).width() };
+            }
             Has {
                 bits: if photo.is_raw() { 14 } else { photo.meta.bits.unwrap_or(8) as u8 },
                 is_raw: photo.is_raw(),
@@ -117,10 +182,11 @@ impl App {
         theme::strong_separator(ui);
         ui.add_space(4.0);
 
-        let has = self.what_photos_have();
         let mut look = self.look(op);
+        let camera = self.camera(op, &look);
+        let has = self.what_photos_have(&camera);
         let tips = formats::tips(&look, &has);
-        self.format_rows(ui, &mut look, &tips);
+        self.format_rows(ui, op, &mut look, &tips, &camera);
         self.size_line(ui, op);
         ui.add_space(4.0);
         theme::strong_separator(ui);
@@ -159,7 +225,7 @@ impl App {
         self.plan(op).look = Some(look);
     }
 
-    fn format_rows(&mut self, ui: &mut Ui, look: &mut Look, tips: &formats::Tips) {
+    fn format_rows(&mut self, ui: &mut Ui, op: Op, look: &mut Look, tips: &formats::Tips, camera: &Camera) {
         theme::title(ui, "Format");
         let entry = |(i, format): (usize, Format)| Entry {
             value: format,
@@ -178,12 +244,30 @@ impl App {
             look.format = format;
         }
         caption(ui, look.format.use_for());
+        if op == Op::Export {
+            let mut on = camera.is_used;
+            let is_free = camera.off.is_empty();
+            if ui.add_enabled_ui(is_free, |ui| theme::small_switch(ui, &mut on, "Use the camera's embedded JPEG")).inner {
+                look.embedded = on;
+            }
+            let n = self.file_page.sent.len();
+            if !is_free {
+                caption(ui, &camera.off);
+            } else if camera.copied > 0 && camera.copied == n {
+                caption(ui, "Copied as it is, without compressing it again. So quality, size limit and color space don't apply.");
+            } else if camera.copied > 0 {
+                caption(ui, &format!("Copied as it is for {} of {n} photos. The settings below are for the others.", camera.copied));
+            } else if camera.is_used {
+                caption(ui, "Starts from the camera's own picture, not from the RAW data.");
+            }
+        }
+        let is_copy = camera.copied > 0 && camera.copied == self.file_page.sent.len();
 
         let t = &mut look.tuning;
         let mut note = "";
         match look.format {
             Format::Tiff | Format::Psd | Format::Png => {}
-            Format::Jpeg => {
+            Format::Jpeg => _ = ui.add_enabled_ui(!is_copy, |ui| {
                 let limit = t.jpeg_limit;
                 let about = if limit { "The maximum file size decides the quality" } else { "" };
                 ui.add_enabled_ui(!limit, |ui| quality(ui, "Quality", about, &mut t.jpeg_quality, 1..=100));
@@ -203,7 +287,7 @@ impl App {
                 let all = [(Detail::Full, "4:4:4"), (Detail::Half, "4:2:2"), (Detail::Quarter, "4:2:0")];
                 choice(ui, "Color detail", &mut t.jpeg_detail, &all);
                 note = "4:4:4 keeps all color detail. 4:2:0 makes smaller files, and can soften thin lines between strong colors.";
-            }
+            }),
             Format::WebP => {
                 quality(ui, "Quality", "The end of the slider is lossless", &mut t.webp_quality, 1..=LOSSLESS);
                 tip(ui, tips.quality.as_deref());
@@ -241,12 +325,18 @@ impl App {
             off: if space == Space::ProPhoto && !is_deep { "Only at 16-bit" } else { "" },
         };
         let entries = SPACES.map(entry);
-        row(ui, "Color space", "", |ui| {
-            let size = vec2(ui.available_width(), FIELD);
-            if let Some(space) = theme::list_choice(ui, "Color space", look.used_space(), &entries, size, true) {
-                look.space = space;
-            }
+        let space = if is_copy { camera.space.unwrap_or(Space::Srgb) } else { look.used_space() };
+        ui.add_enabled_ui(!is_copy, |ui| {
+            row(ui, "Color space", "", |ui| {
+                let size = vec2(ui.available_width(), FIELD);
+                if let Some(space) = theme::list_choice(ui, "Color space", space, &entries, size, true) {
+                    look.space = space;
+                }
+            });
         });
+        if is_copy {
+            return;
+        }
         tip(ui, tips.space.as_deref());
     }
 
@@ -259,7 +349,8 @@ impl App {
         let p = palette(ui.ctx());
         let n = sent.len() as u64;
         let now = sent.iter().map(|i| self.cull.photos[*i].main_bytes).sum::<u64>() / n;
-        let then = sent.iter().map(|i| self.guess(op, *i)).sum::<u64>() / n;
+        let camera = self.uses_camera(op);
+        let then = sent.iter().map(|i| self.guess(op, *i, camera)).sum::<u64>() / n;
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
         let y = rect.center().y;
         let now = theme::layout_text(ui, facts::size(now), regular(14.0));

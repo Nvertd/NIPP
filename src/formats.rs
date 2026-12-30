@@ -173,6 +173,10 @@ pub struct Look {
     pub edge: u32,
     pub sharpen: Sharpen,
     pub keep_data: bool,
+    /// Whether raws are exported from the JPEG that the camera put in them,
+    /// where that is large enough.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub embedded: bool,
 }
 
 impl Default for Look {
@@ -185,6 +189,7 @@ impl Default for Look {
             edge: 2048,
             sharpen: Sharpen::Low,
             keep_data: true,
+            embedded: false,
         }
     }
 }
@@ -239,6 +244,11 @@ impl Look {
     /// ProPhoto RGB is too wide for 8 bits, so sRGB takes its place.
     pub fn used_space(&self) -> Space {
         if self.space == Space::ProPhoto && !self.is_deep() { Space::Srgb } else { self.space }
+    }
+
+    /// The long edge that a photo with this one will get.
+    pub fn long_edge(&self, photo: u32) -> u32 {
+        if self.resize { photo.min(self.edge) } else { photo }
     }
 
     /// "JPEG, quality 90".

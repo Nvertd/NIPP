@@ -1,6 +1,6 @@
 [package]
 name = "nipp"
-version = "1.0.0-alpha.21.1"
+version = "1.0.0-alpha.21.2"
 edition = "2024"
 description = "Nvertd Image Pre-Processing: image tools for before Lightroom or Capture One"
 publish = false

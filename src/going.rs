@@ -62,6 +62,7 @@ impl Plan {
         let to: Vec<&str> = self.to.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
         if let Some(look) = &self.look {
             let mut words = vec![look.in_words()];
+            words.extend(look.embedded.then(|| "camera's embedded JPEG".to_owned()));
             words.extend(look.resize.then(|| format!("{} px", look.edge)));
             words.push(look.used_space().name().to_owned());
             words.push(if self.beside { "same folder".to_owned() } else { to.first().unwrap_or(&"no folder").to_string() });

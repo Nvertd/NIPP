@@ -25,7 +25,6 @@ use crate::icons::Icon;
 use crate::keys::Action;
 use crate::loader::{Size, WHOLE, paint_texture};
 use crate::log;
-use crate::names;
 use crate::page::{BAR, FILM_GAP, Film, config_button};
 use crate::picture;
 use crate::raw::{Balance, Picture16, Raw, share_rows};
@@ -602,16 +601,9 @@ impl App {
             Some(x) => format!("{} *", x.name),
             None => "None".to_owned(),
         };
-        let folders: Vec<String> = match plan.beside {
-            true => {
-                let going = self.file_page.going_of(Op::Convert);
-                let mut all: Vec<String> = going.rows.iter().flat_map(|r| r.to.iter().flatten()).map(|f| f.display().to_string()).collect();
-                all.sort();
-                all.dedup();
-                all
-            }
-            false => vec![plan.to.first().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).unwrap_or("No folder".into())],
-        };
+        let going = self.file_page.going_of(Op::Convert);
+        let paths: Vec<String> =
+            going.rows.iter().filter(|r| r.goes()).flat_map(|r| r.paths()).map(|f| f.display().to_string()).collect();
         let mut lines = vec![("Preset", preset), ("Format", format!("{}, {}", look.in_words(), look.used_space().name()))];
         if look.resize {
             lines.push(("Size", format!("{} px, sharpening {}", look.edge, look.sharpen.name().to_lowercase())));
@@ -619,23 +611,39 @@ impl App {
         if !look.keep_data {
             lines.push(("Photo data", "Left out".to_owned()));
         }
-        let more = if folders.len() > 1 { format!("  +{} more", folders.len() - 1) } else { String::new() };
-        let first = folders.first().cloned().unwrap_or_default();
-        lines.push(("To", first));
-        lines.push(("Name", names::in_words(&plan.name)));
+        let more = if paths.len() > 1 { format!("  +{}\u{a0}more", paths.len() - 1) } else { String::new() };
+        let typed = plan.to.first().map(|t| t.trim()).filter(|t| !t.is_empty());
+        let folder = if plan.beside { "Beside each photo" } else { typed.unwrap_or("No folder") };
+        lines.push(("To", paths.first().cloned().unwrap_or(folder.to_owned())));
         for (name, text) in lines {
-            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 19.0), Sense::hover());
-            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, name, regular(13.0), p.muted);
-            let more = if name == "To" { more.as_str() } else { "" };
-            let more = theme::layout_text(ui, more, regular(13.0));
-            let room = rect.width() - 82.0 - more.size().x;
-            let shown = if name == "To" { short_path(ui, &text, room) } else { text.clone() };
-            let shown = theme::fit_text(ui.painter(), &shown, regular(13.0), p.text, room);
-            let x = rect.left() + 82.0;
-            let after = x + shown.size().x;
-            ui.painter().galley(pos2(x, rect.center().y - shown.size().y / 2.0), shown, p.text);
-            ui.painter().galley(pos2(after, rect.center().y - more.size().y / 2.0), more, p.muted);
-            response.on_hover_text(if name == "To" { folders.join("\n") } else { text });
+            const BESIDE: f32 = 82.0;
+            const MOST_ROWS: usize = 4;
+            let room = ui.available_width() - BESIDE;
+            let shown = if name == "To" {
+                // the whole path, on as many lines as it takes
+                let lay = |path: &str| {
+                    let mut job = egui::text::LayoutJob::simple(path.to_owned(), regular(13.0), p.text, room);
+                    job.append(&more, 0.0, egui::TextFormat::simple(regular(13.0), p.muted));
+                    ui.painter().layout_job(job)
+                };
+                let whole = lay(&text);
+                if whole.rows.len() > MOST_ROWS { lay(&short_path(ui, &text, room * 2.0)) } else { whole }
+            } else {
+                theme::fit_text(ui.painter(), &text, regular(13.0), p.text, room)
+            };
+            let height = 19f32.max(shown.size().y + 3.0);
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+            let top = rect.top() + (19.0 - shown.size().y / shown.rows.len().max(1) as f32) / 2.0;
+            ui.painter().text(pos2(rect.left(), rect.top() + 9.5), Align2::LEFT_CENTER, name, regular(13.0), p.muted);
+            ui.painter().galley(pos2(rect.left() + BESIDE, top), shown, p.text);
+            if name == "To" && paths.len() > 1 {
+                const MOST: usize = 12;
+                let mut all = paths.iter().take(MOST).cloned().collect::<Vec<_>>();
+                all.extend((paths.len() > MOST).then(|| format!("+{} more", paths.len() - MOST)));
+                response.on_hover_text(all.join("\n"));
+            } else {
+                response.on_hover_text(text);
+            }
         }
         if open {
             self.file_page.window = Some(plan);

@@ -356,6 +356,48 @@ fn filter(here: &[u8], above: &[u8], step: usize, out: &mut Vec<u8>) {
 
 // ---- JPEG
 
+/// A camera's JPEG with its picture untouched. Only the photo data is new.
+/// `space` is for one without a color profile.
+pub fn jpeg_as_it_is(jpeg: &[u8], orientation: u16, space: Option<Space>, data: Option<&Data>) -> Result<Vec<u8>, String> {
+    let segments = crate::exif::segments(jpeg);
+    let frame = segments.iter().find(|s| matches!(s.marker, 0xc0..=0xc2)).map(|s| s.body(jpeg));
+    let Some(&[_, h1, h0, w1, w0, ..]) = frame else {
+        return Err("the camera's embedded JPEG can't be read".into());
+    };
+    let size = (u16::from_be_bytes([w1, w0]) as u32, u16::from_be_bytes([h1, h0]) as u32);
+    let mut out = vec![0xff, 0xd8];
+    let mut add = |marker: u8, parts: &[&[u8]]| {
+        let length = 2 + parts.iter().map(|p| p.len()).sum::<usize>();
+        // a segment holds at most 64 KB
+        if let Ok(length) = u16::try_from(length) {
+            out.extend([0xff, marker]);
+            out.extend(length.to_be_bytes());
+            parts.iter().for_each(|p| out.extend(*p));
+        }
+    };
+    // which way is up has to be said even without the other photo data
+    let nothing = Data::default();
+    let known = space.unwrap_or(Space::Srgb);
+    let exif = data.unwrap_or(&nothing).turned_block(size, known, orientation.clamp(1, 8));
+    add(0xe1, &[b"Exif\0\0", &exif]);
+    if let Some(xmp) = data.and_then(|d| d.xmp.as_ref()) {
+        add(0xe1, &[crate::exif::XMP_NAME, xmp]);
+    }
+    if let Some(space) = space {
+        add(0xe2, &[b"ICC_PROFILE\0\x01\x01", space.profile()]);
+    }
+    // the camera's own data and its list of previews are only true in the raw
+    for s in &segments {
+        let body = s.body(jpeg);
+        if s.marker != 0xe1 && !(s.marker == 0xe2 && body.starts_with(b"MPF\0")) {
+            add(s.marker, &[body]);
+        }
+    }
+    let picture = segments.last().map_or(2, |s| s.end);
+    out.extend(&jpeg[picture..]);
+    Ok(out)
+}
+
 fn jpeg(picture: &Picture16, look: &Look, space: Space, data: Option<&Data>) -> Result<Vec<u8>, String> {
     if picture.width.max(picture.height) > 65535 {
         return Err("a JPEG can have at most 65,535 pixels a side".into());
@@ -535,6 +577,20 @@ mod tests {
         look.tuning.jpeg_mb = 0.0;
         // 0.1 MB is the least that can be asked for
         assert!(encode(&picture, &look, None, 1).unwrap().len() <= 100_000);
+    }
+
+    #[test]
+    fn a_copied_jpeg_keeps_its_picture() {
+        let from = jpeg(&sample(), &with(Format::Jpeg), Space::Srgb, None).unwrap();
+        let new = jpeg_as_it_is(&from, 6, None, None).unwrap();
+        let pixels = |file: &[u8]| crate::picture::decode_jpeg(file).unwrap();
+        assert_eq!(pixels(&new), pixels(&from));
+        let path = std::env::temp_dir().join(format!("nipp-copied-{}.jpg", std::process::id()));
+        std::fs::write(&path, &new).unwrap();
+        let meta = crate::exif::read(&mut crate::exif::Source::open(&path).unwrap()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(meta.orientation, 6);
+        assert!(jpeg_as_it_is(&from[..20], 1, None, None).is_err());
     }
 
     #[test]

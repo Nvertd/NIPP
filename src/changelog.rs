@@ -4,7 +4,7 @@
 
 pub const VERSION: &str = "1.0.0";
 /// Empty for a release.
-pub const STAGE: &str = "Alpha 21.1";
+pub const STAGE: &str = "Alpha 21.2";
 
 pub struct Entry {
     pub date: &'static str,
@@ -21,6 +21,14 @@ const fn alpha(stage: &'static str, text: &'static str) -> Entry {
 
 /// Newest first. Versions before Alpha 15 were a clickable mockup.
 pub const ENTRIES: &[Entry] = &[
+    Entry {
+        date: "Dec 30, 2026",
+        version: "1.0.0",
+        stage: "Alpha 21.2",
+        kind: "Feature",
+        text: "Export can use the JPEG that the camera put in a RAW photo, where it is large enough. At full size it is \
+               copied as it is. The settings in short on UV/IR Convert show the real folder and name of the new file",
+    },
     Entry {
         date: "Dec 30, 2026",
         version: "1.0.0",

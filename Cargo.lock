@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "nipp"
-version = "1.0.0-alpha.21.1"
+version = "1.0.0-alpha.21.2"
 dependencies = [
  "eframe",
  "egui",

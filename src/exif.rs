@@ -132,6 +132,12 @@ impl Meta {
         self.embedded.iter().find(|e| e.width >= width).or(self.embedded.last()).copied()
     }
 
+    /// The camera's own JPEG, if it is large enough for a new file with this
+    /// long edge.
+    pub fn picture_of(&self, edge: u32) -> Option<Embedded> {
+        self.largest_picture().filter(|e| edge > 0 && e.width >= edge)
+    }
+
     pub fn largest_picture(&self) -> Option<Embedded> {
         self.embedded.last().copied()
     }

@@ -764,8 +764,9 @@ impl App {
 
         // the sum below: what goes, what stays out, and why nothing can start
         let goes: Vec<&going::Row> = going.rows.iter().filter(|r| r.goes()).collect();
+        let camera = self.uses_camera(op);
         let bytes: u64 = match op.is_making() {
-            true => goes.iter().map(|r| self.guess(op, r.photo)).sum(),
+            true => goes.iter().map(|r| self.guess(op, r.photo, camera)).sum(),
             false => goes.iter().map(|r| self.cull.photos[r.photo].bytes).sum(),
         };
         let files: usize = goes.iter().map(|r| r.endings.len()).sum();
@@ -889,10 +890,11 @@ impl App {
     }
 
     pub fn start_going(&mut self, op: Op, going: &Going) {
+        let camera = self.uses_camera(op);
         let item = |row: &going::Row| {
             let item = Item { to: row.paths(), replace: row.replaces, ..self.item(row.photo) };
             // what new files are expected to have
-            let bytes = if op.is_making() { self.guess(op, row.photo) } else { item.bytes };
+            let bytes = if op.is_making() { self.guess(op, row.photo, camera) } else { item.bytes };
             Item { bytes, ..item }
         };
         let items: Vec<Item> = going.rows.iter().filter(|r| r.goes()).map(item).collect();

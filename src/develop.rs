@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::color::{self, Source, Space};
 use crate::exif::{self, Meta};
 use crate::files::Form;
-use crate::formats::Look;
+use crate::formats::{Format, Look};
 use crate::marks::Marks;
 use crate::metadata::Data;
 use crate::opened;
@@ -188,6 +188,7 @@ impl Recipe {
         if look.resize {
             words.push(format!("long edge {} px, sharpening {}", look.edge, look.sharpen.name().to_lowercase()));
         }
+        words.extend(look.embedded.then(|| "camera's embedded JPEG where the photo is a raw".to_owned()));
         words.push(look.used_space().name().to_owned());
         if !look.keep_data {
             words.push("without photo data".to_owned());
@@ -313,7 +314,21 @@ pub fn make(
         data
     });
 
-    let mut picture = if form != Form::Raw {
+    let camera = form == Form::Raw && look.embedded && recipe.colors.is_none();
+    let mut picture = if camera {
+        let long = meta.width.max(meta.height);
+        let inside = meta.picture_of(look.long_edge(long)).ok_or("the camera's embedded JPEG is smaller than this size")?;
+        let (from, len) = (inside.offset as usize, inside.len as usize);
+        let jpeg = from.checked_add(len).and_then(|to| file.get(from..to)).ok_or("the camera's embedded JPEG can't be read")?;
+        let source = embedded_colors(jpeg, meta);
+        if look.format == Format::Jpeg && look.long_edge(long) == long {
+            return write::jpeg_as_it_is(jpeg, meta.orientation, source.1, data.as_ref());
+        }
+        let (mut picture, _) = open_jpeg(jpeg, meta.orientation)?;
+        drop(file);
+        color::convert(&mut picture, &source.0, space, threads);
+        picture
+    } else if form != Form::Raw {
         let (picture, source) = match form {
             Form::Jpeg => open_jpeg(&file, meta.orientation)?,
             _ => opened::whole(&file, form, meta.orientation, threads)?,
@@ -364,6 +379,22 @@ fn open_jpeg(file: &[u8], orientation: u16) -> Result<(Picture16, Source), Strin
     Ok((Picture16 { width, height, data }, jpeg_colors(file)))
 }
 
+/// The colors of the JPEG inside a raw, and the space to note in a copy of it
+/// if it brings no profile. It rarely says itself, but the raw does.
+fn embedded_colors(jpeg: &[u8], meta: &Meta) -> (Source, Option<Space>) {
+    let has_profile = exif::segments(jpeg).iter().any(|s| s.marker == 0xe2 && s.body(jpeg).starts_with(b"ICC_PROFILE\0"));
+    if has_profile {
+        return (jpeg_colors(jpeg), None);
+    }
+    let space = camera_space(meta);
+    (Source::Known(space), Some(space))
+}
+
+/// The color space the camera was set to for its JPEGs.
+pub fn camera_space(meta: &Meta) -> Space {
+    if matches!(meta.color_space, Some(2 | 0xffff)) { Space::AdobeRgb } else { Space::Srgb }
+}
+
 /// From its profile. Cameras that shoot Adobe RGB put none in and only note
 /// that it isn't sRGB.
 fn jpeg_colors(file: &[u8]) -> Source {
@@ -389,7 +420,6 @@ fn jpeg_colors(file: &[u8]) -> Source {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::formats::Format;
 
     #[test]
     fn a_brightness_curve_goes_up_and_keeps_both_ends() {
@@ -416,6 +446,36 @@ mod tests {
         // red's values end up in green, green's in blue, blue's in red
         assert_eq!(after(Swap::Forward), [3, 1, 2]);
         assert_eq!(after(Swap::Backward), [2, 3, 1]);
+    }
+
+    /// Exports from the JPEG inside real raws. Run by hand like the next one.
+    #[test]
+    #[ignore]
+    fn embedded_jpegs() {
+        let out = std::path::PathBuf::from(std::env::var("NIPP_OUT").unwrap());
+        for path in std::env::var("NIPP_IN").unwrap().split(';') {
+            let stem = crate::files::stem_of(std::path::Path::new(path));
+            let files = crate::files::PhotoFiles { main: path.into(), jpeg: None };
+            let photo = crate::photo::read_again(&files, 0.0);
+            let mut meta = Meta::clone(&photo.meta);
+            println!("{stem}: {}x{}, {:?}", photo.meta.width, photo.meta.height, photo.meta.embedded);
+            let marks = Marks { stars: 4, ..Marks::default() };
+            for (name, format, edge, turned, keep_data) in [
+                ("copy", Format::Jpeg, 0, 1, true),
+                ("turned", Format::Jpeg, 0, 6, false),
+                ("small", Format::Jpeg, 1616, 6, true),
+                ("tiff", Format::Tiff, 1200, 1, true),
+            ] {
+                meta.orientation = turned;
+                let look = Look { format, embedded: true, resize: edge > 0, edge, keep_data, ..Look::default() };
+                let bytes = std::fs::read(path).unwrap();
+                let made = make(bytes, photo.form, &photo.name, &meta, &marks, &Recipe { look, colors: None }, 4);
+                match made {
+                    Ok(file) => std::fs::write(out.join(format!("{stem}_{name}{}", format.ending())), file).unwrap(),
+                    Err(why) => println!("  {name}: {why}"),
+                }
+            }
+        }
     }
 
     /// Makes every kind of file from real photos, to look at. Run by hand:
